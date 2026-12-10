@@ -100,7 +100,7 @@ psram:
 packages:
   sonocotta:
     url: https://github.com/sonocotta/esp32-audio-dock
-    ref: aec1bbe36ef35354d10bc335a8207a5bbb3752d4
+    ref: main
     files:
       - firmware/esphome/packages/dac-tas58xx.yaml
       - firmware/esphome/packages/audio.yaml

@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ### Changed
 
+- Sonocotta's packages follow their `main` branch instead of a pinned commit, so their fixes arrive with every
+  build.
 - The config fetches `led_visualizer` from this repo on GitHub, so it can be stored on an ESPHome server as a single
   file.
 
