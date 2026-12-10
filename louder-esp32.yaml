@@ -118,9 +118,9 @@ packages:
 external_components:
   - source: github://PxPert/a2dp_sink@4e6ab3864f7c08d8f931170a116d43c22d49767e
     components: [a2dp_sink]
-  - source:
-      type: local
-      path: components
+  # this repo's own component, fetched so the file works on its own on an ESPHome server; bump the ref after
+  # changing it
+  - source: github://MrGcGamer/esphome-louder@f7c70f9aeb22ebe346df2f0cef67d5d87fdd2ca4
     components: [led_visualizer]
 
 a2dp_sink:
