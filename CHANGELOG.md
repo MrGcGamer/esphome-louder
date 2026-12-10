@@ -21,7 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ### Changed
 
-- No OTA password unless your own config sets `ota_password` in its substitutions, as in Sonocotta's configs.
+- No OTA password by default. The OTA block has the id `ota_esphome`, so your own config can extend it with a
+  password or with encryption.
 
 - Sonocotta's packages follow their `main` branch instead of a pinned commit, so their fixes arrive with every
   build.

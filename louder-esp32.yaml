@@ -5,8 +5,6 @@
 substitutions:
   name: louder-esp32
   friendly_name: Louder-ESP32
-  # none by default; set `ota_password: !secret ota_password` in the substitutions of your own config for one
-  ota_password: ""
   task_stack_in_psram: "false"
 
   i2s_lrclk_pin: GPIO25
@@ -85,9 +83,11 @@ api:
   # from Music Assistant never has
   reboot_timeout: 0s
 
+# No password, so your own config can add either one or encryption (which can't be combined with a password)
+# by extending `ota_esphome`.
 ota:
-  platform: esphome
-  password: ${ota_password}
+  - platform: esphome
+    id: ota_esphome
 
 wifi:
   ssid: !secret wifi_ssid
