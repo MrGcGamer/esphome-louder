@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
+
+## Unreleased
+
+### Added
+
+- ESPHome config for the Louder-ESP32 (classic ESP32, TAS5805M in PBTL true mono), built on Sonocotta's
+  Sendspin packages, so it plays from Music Assistant.
+- Bluetooth A2DP playback through PxPert/a2dp_sink.
+- `led_visualizer` speaker component: taps the audio on its way to the DAC and drives VU meter and spectrum
+  effects on the LED strip for every source.
+- LED Count setting: sets the strip length without a rebuild (the device restarts to apply it).
+- VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
+  centre can sit between two LEDs.
+
+### Changed
+
+- VU Meter runs from orange at the centre through purple to blue, instead of green to red.
+
+### Fixed
+
+- LED colours had red and green swapped: the strip takes its colours in RGB order, not GRB.
+
+- Audio played at a third of its speed: the visualizer now hands the stream format on to the I2S speaker.
+- Choppy Bluetooth: the audio chain runs at 44.1 kHz, so phone audio is no longer resampled.
+- Short Bluetooth stalls: the media input buffer holds 1 s instead of 100 ms, so bursts aren't dropped.
+- Sendspin playback stalling: the I2S buffer holds 500 ms instead of 100 ms, so the DAC no longer runs dry.

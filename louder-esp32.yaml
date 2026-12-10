@@ -1,0 +1,243 @@
+# Louder-ESP32 (classic ESP32-WROVER, TAS5805M in PBTL true mono)
+# Sonocotta's Sendspin config, plus Bluetooth A2DP (PxPert/a2dp_sink) and an audio-reactive LED strip
+# (components/led_visualizer) fed from the audio of every source.
+
+substitutions:
+  name: louder-esp32
+  friendly_name: Louder-ESP32
+  task_stack_in_psram: "false"
+
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+  i2s_dout_pin: GPIO22
+
+  tas58xx_variant: TAS5805M
+  tas58xx_enable_pin: GPIO33
+  i2c_sda_pin: GPIO21
+  i2c_scl_pin: GPIO27
+  # single speaker across both channels, fed (L+R)/2
+  tas58xx_dac_mode: PBTL
+  tas58xx_mixer_mode: MONO
+
+  rgb_led_pin: GPIO12
+  # only the default: the LED Count entity overrides it
+  num_leds: "37"
+  # Sendspin's package would otherwise repaint the strip for announcements, fighting the effects
+  media_player_led_control: "false"
+
+  ir_rx_pin: GPIO39
+  power_adc_pin: GPIO36
+
+  media_source_buffer_size: 100000
+  # Sonocotta's 100 ms let the DAC run dry whenever Wi-Fi and Bluetooth (both on core 0) held the mixer task off
+  # for longer, and every empty 10 ms DMA block threw Sendspin out of sync. 500 ms is ESPHome's default; in PSRAM.
+  audio_buffer_duration: 500ms
+  audio_sample_rate: "44100"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.10.0
+  name_add_mac_suffix: false
+  platformio_options:
+    board_build.flash_mode: dio
+  on_boot:
+    # Ahead of the strip's setup (HARDWARE, 800), which sizes its buffers from num_leds, and of the LED Count
+    # entity's own restore, so its saved value is read straight from flash.
+    priority: 1000
+    then:
+      - lambda: |-
+          float n;
+          if (id(led_count).make_entity_preference<float>().load(&n) && n >= 1)
+            static_cast<esp32_rmt_led_strip::ESP32RMTLEDStripLightOutput *>(id(rgb_front_led).get_output())
+                ->set_num_leds(n);
+
+esp32:
+  id: esp32_id
+  variant: esp32
+  # Sonocotta's value for the WROVER-N8R8; confirm with `esptool.py flash_id` before the first flash
+  flash_size: 8MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    version: recommended
+    advanced:
+      minimum_chip_revision: "3.1"
+      sram1_as_iram: true
+    sdkconfig_options:
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST: "y"
+      CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY: "y"
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
+      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
+      # from PxPert's Sendspin + A2DP config: one phone at a time
+      CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN: "1"
+      CONFIG_BT_ACL_CONNECTIONS: "1"
+
+logger:
+  level: INFO
+
+api:
+
+ota:
+  platform: esphome
+  password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+web_server:
+  port: 80
+  # an open page otherwise streams every log line; its server shares CPU with Sendspin's at the same priority,
+  # and the extra work made Sendspin's clock-sync stamps late enough to lose sync
+  log: false
+
+psram:
+  speed: 80MHz
+
+packages:
+  sonocotta:
+    url: https://github.com/sonocotta/esp32-audio-dock
+    ref: aec1bbe36ef35354d10bc335a8207a5bbb3752d4
+    files:
+      - firmware/esphome/packages/dac-tas58xx.yaml
+      - firmware/esphome/packages/audio.yaml
+      - firmware/esphome/packages/sendspin.yaml
+      - firmware/esphome/packages/sendspin-audio-addon-external-dac.yaml
+      - firmware/esphome/packages/sendspin-addon-dac-enable.yaml
+      - firmware/esphome/packages/sendspin-addon-tas58xx.yaml
+      - firmware/esphome/packages/sendspin-addon-esp32.yaml
+      - firmware/esphome/packages/light.yaml
+      - firmware/esphome/packages/ir-receiver.yaml
+      - firmware/esphome/packages/monitoring.yaml
+      - firmware/esphome/packages/monitoring-wifi.yaml
+
+# a list, so it adds to the packages' external_components instead of replacing them
+external_components:
+  - source: github://PxPert/a2dp_sink@4e6ab3864f7c08d8f931170a116d43c22d49767e
+    components: [a2dp_sink]
+  - source:
+      type: local
+      path: components
+    components: [led_visualizer]
+
+a2dp_sink:
+  id: bt_hub
+  name: ${friendly_name}
+
+media_source:
+  - platform: a2dp_sink
+    id: bluetooth_source
+    a2dp_sink_id: bt_hub
+  # The whole chain runs at 44.1 kHz, the rate phones send over Bluetooth: resampling it to 48 kHz left the
+  # pipeline taking only ~60% of real time on this chip. Most of Music Assistant's sources are 44.1 kHz too.
+  - id: !extend sendspin_source
+    sample_rate: ${audio_sample_rate}
+
+media_player:
+  - id: !extend external_media_player
+    announcement_pipeline:
+      sample_rate: ${audio_sample_rate}
+    media_pipeline:
+      sample_rate: ${audio_sample_rate}
+      sources:
+        - bluetooth_source
+
+switch:
+  - platform: a2dp_sink
+    # a2dp_sink re-declares the id per switch type, so it can't be left to be generated
+    id: bluetooth_switch
+    type: bluetooth
+    a2dp_sink_id: bt_hub
+    name: Bluetooth
+    restore_mode: RESTORE_DEFAULT_ON
+
+speaker:
+  - id: !extend i2s_speaker_id
+    sample_rate: ${audio_sample_rate}
+  - id: !extend media_resampling_speaker
+    sample_rate: ${audio_sample_rate}
+  - id: !extend announcement_resampling_speaker
+    sample_rate: ${audio_sample_rate}
+  - id: !extend mixer_speaker_id
+    output_speaker: led_visu
+    source_speakers:
+      # Bluetooth audio lands here directly (no resampling at 44.1 kHz), and arrives in bursts and gaps while
+      # Wi-Fi shares the radio. At the default 100 ms a burst overflowed it and a2dp_sink dropped the rest after
+      # 10 ms; squeezelite gets away with a buffer of several seconds. Lives in PSRAM.
+      - id: !extend media_mixer_input
+        buffer_duration: 1000ms
+  - platform: led_visualizer
+    id: led_visu
+    output_speaker: i2s_speaker_id
+    # spelled out because the mixer validates against this before it could be inherited from i2s_speaker_id
+    sample_rate: ${audio_sample_rate}
+    bits_per_sample: 16
+    num_channels: 2
+
+light:
+  - id: !extend rgb_front_led
+    # this strip takes red first; the package's GRB swapped red and green
+    channel_colors: RGB
+    # comes back on with the last effect after a reboot, so the strip is always on unless switched off
+    restore_mode: RESTORE_DEFAULT_ON
+    resume_effect: true
+    effects:
+      - addressable_lambda:
+          name: VU Meter
+          update_interval: 16ms
+          lambda: |-
+            const int n = it.size();
+            it.all() = Color::BLACK;
+            // grows both ways from its centre, wrapping round the ends so a strip laid in a loop works.
+            // The centre can fall between two LEDs (offset in half steps), so an even ring splits evenly.
+            // Offset 0 puts it in the middle. Orange at the centre, down the hue wheel through red and purple
+            // to blue at the far end (orange 28, blue 160, wrapping through 0).
+            const float centre = std::fmod((n - 1) / 2.0f + id(vu_offset).state, n);
+            const float far = n / 2.0f;
+            const float lit = id(led_visu).level() * (far + 0.5f);
+            for (int i = 0; i < n; i++) {
+              const float d = std::min(std::abs(i - centre), n - std::abs(i - centre));
+              if (d < lit)
+                it[i] = Color(ESPHSVColor((uint8_t) (28 - (int) (124 * d / far)), 255, 255).to_rgb());
+            }
+      - addressable_lambda:
+          name: Spectrum
+          update_interval: 16ms
+          lambda: |-
+            float bands[led_visualizer::LedVisualizer::MAX_BANDS];
+            const int n = std::min<int>(it.size(), led_visualizer::LedVisualizer::MAX_BANDS);
+            it.all() = Color::BLACK;
+            id(led_visu).bands(bands, n);
+            for (int i = 0; i < n; i++)
+              it[i] = ESPHSVColor(i * 200 / n, 255, bands[i] * 255);
+
+number:
+  - platform: template
+    id: led_count
+    name: LED Count
+    entity_category: config
+    mode: box
+    min_value: 1
+    # past this the strip can't refresh at the effects' 60 fps (30 us per LED)
+    max_value: 500
+    step: 1
+    initial_value: ${num_leds}
+    restore_value: true
+    optimistic: true
+    # applied at boot (see on_boot); the delay lets the new value reach flash first
+    set_action:
+      - delay: 500ms
+      - lambda: App.safe_reboot();
+  - platform: template
+    id: vu_offset
+    name: VU Meter Offset
+    entity_category: config
+    min_value: 0
+    max_value: 500
+    step: 0.5
+    initial_value: 0
+    restore_value: true
+    optimistic: true
