@@ -5,6 +5,8 @@
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/component.h"
 
+#include "visu_math.h"
+
 #include <atomic>
 
 namespace esphome::led_visualizer {
@@ -54,6 +56,9 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   float level(float range_db = 48.0f);
   /// Fills `n` (capped at MAX_BANDS) log-spaced spectrum bands from 50 Hz to 16 kHz, each mapped like level().
   void bands(float *out, int n, float range_db = 60.0f);
+  /// True on the call that hears a beat: bass (40-150 Hz) jumping above `threshold` times its average over
+  /// the last second. Call from the main loop only.
+  bool beat(float threshold = 1.6f);
 
  protected:
   struct Frame {
@@ -62,6 +67,8 @@ class LedVisualizer final : public Component, public speaker::Speaker {
 
   void capture_(const uint8_t *data, size_t length);
   bool window_();
+  /// FFT of the mono mix of the current window into re_/im_.
+  void spectrum_();
 
   speaker::Speaker *output_speaker_{nullptr};
 
@@ -80,6 +87,7 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   float *re_{nullptr}, *im_{nullptr}, *hann_{nullptr}, *cos_t_{nullptr}, *sin_t_{nullptr};
   float level_{0};
   float bands_[MAX_BANDS]{};
+  math::BeatDetector beat_;
   uint32_t delay_ms_{0};
 };
 

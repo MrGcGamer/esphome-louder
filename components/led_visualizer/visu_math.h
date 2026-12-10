@@ -60,4 +60,52 @@ inline void band_db(const float *re, const float *im, int fft_n, uint32_t sample
 /// Maps `db` in [-range_db, 0] onto [0, 1].
 inline float to_unit(float db, float range_db) { return std::clamp((db + range_db) / range_db, 0.0f, 1.0f); }
 
+/// Total power between `low_hz` and `high_hz`, from the same FFT as band_db(), relative to a full-scale sine
+/// (which reads about 1.5 here, as the Hann window spreads it over three bins).
+inline float band_power(const float *re, const float *im, int fft_n, uint32_t sample_rate, float low_hz,
+                        float high_hz) {
+  const float bin_hz = static_cast<float>(sample_rate) / fft_n;
+  const float full_scale = 32768.0f * fft_n / 4.0f;
+  const int k0 = std::max(1, static_cast<int>(low_hz / bin_hz));
+  const int k1 = std::min(fft_n / 2, static_cast<int>(high_hz / bin_hz) + 1);
+  float sum = 0;
+  for (int k = k0; k < k1; k++)
+    sum += re[k] * re[k] + im[k] * im[k];
+  return sum / (full_scale * full_scale);
+}
+
+/// Flags a beat when the energy jumps above `threshold` times its recent average, the way a kick drum stands
+/// out from the rest of a bar.
+class BeatDetector {
+ public:
+  // spans a few beats, yet follows a song getting louder or quieter
+  static constexpr float AVERAGE_MS = 1000;
+  // 240 BPM; also stops one drum hit, which lasts several calls, counting twice
+  static constexpr uint32_t COOLDOWN_MS = 250;
+  // 50 dB below full scale, so a quiet passage or a fade-out never triggers
+  static constexpr float FLOOR = 1e-5f;
+
+  bool update(float energy, uint32_t now_ms, float threshold) {
+    if (!this->primed_) {
+      this->primed_ = true;
+      this->average_ = energy;
+      this->last_ms_ = now_ms;
+      return false;
+    }
+    const bool beat = energy > FLOOR && energy > threshold * this->average_ &&
+                      now_ms - this->last_beat_ms_ >= COOLDOWN_MS;
+    if (beat)
+      this->last_beat_ms_ = now_ms;
+    this->average_ += std::min(1.0f, (now_ms - this->last_ms_) / AVERAGE_MS) * (energy - this->average_);
+    this->last_ms_ = now_ms;
+    return beat;
+  }
+
+ protected:
+  bool primed_{false};
+  float average_{0};
+  uint32_t last_ms_{0};
+  uint32_t last_beat_ms_{0};
+};
+
 }  // namespace esphome::led_visualizer::math

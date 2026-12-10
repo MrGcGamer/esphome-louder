@@ -2,8 +2,7 @@
 
 #ifdef USE_ESP32
 
-#include "visu_math.h"
-
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -67,6 +66,7 @@ void LedVisualizer::start() {
   this->written_.store(0, std::memory_order_relaxed);
   this->played_.store(0, std::memory_order_relaxed);
   this->carry_len_ = 0;
+  this->beat_ = {};
   // set_audio_stream_info() is not virtual either, so the format the mixer gave us is handed on here
   this->output_speaker_->set_audio_stream_info(this->audio_stream_info_);
   this->output_speaker_->start();
@@ -153,15 +153,28 @@ float LedVisualizer::level(float range_db) {
   return this->level_;
 }
 
+void LedVisualizer::spectrum_() {
+  for (int i = 0; i < FFT_SIZE; i++) {
+    this->re_[i] = (this->window_frames_[i].left + this->window_frames_[i].right) * 0.5f * this->hann_[i];
+    this->im_[i] = 0;
+  }
+  math::fft(this->re_, this->im_, FFT_SIZE, this->cos_t_, this->sin_t_);
+}
+
+bool LedVisualizer::beat(float threshold) {
+  if (!this->window_())
+    return false;
+  this->spectrum_();
+  const float bass =
+      math::band_power(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 40, 150);
+  return this->beat_.update(bass, millis(), threshold);
+}
+
 void LedVisualizer::bands(float *out, int n, float range_db) {
   n = std::min(n, MAX_BANDS);
   float raw[MAX_BANDS]{};
   if (this->window_()) {
-    for (int i = 0; i < FFT_SIZE; i++) {
-      this->re_[i] = (this->window_frames_[i].left + this->window_frames_[i].right) * 0.5f * this->hann_[i];
-      this->im_[i] = 0;
-    }
-    math::fft(this->re_, this->im_, FFT_SIZE, this->cos_t_, this->sin_t_);
+    this->spectrum_();
     math::band_db(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 50, 16000, raw, n);
     for (int b = 0; b < n; b++)
       raw[b] = math::to_unit(raw[b], range_db);
