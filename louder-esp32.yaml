@@ -120,7 +120,7 @@ external_components:
     components: [a2dp_sink]
   # this repo's own component, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@f7c70f9aeb22ebe346df2f0cef67d5d87fdd2ca4
+  - source: github://MrGcGamer/esphome-louder@59c929e17aef8510830d09a0cc88ee8063ab0659
     components: [led_visualizer]
 
 a2dp_sink:
@@ -213,6 +213,15 @@ light:
             id(led_visu).bands(bands, n);
             for (int i = 0; i < n; i++)
               it[i] = ESPHSVColor(i * 200 / n, 255, bands[i] * 255);
+      - addressable_lambda:
+          name: Beat Color
+          update_interval: 16ms
+          lambda: |-
+            static uint8_t hue = 0;
+            // at least a quarter of the way round the hue wheel, so every beat is a visibly different colour
+            if (id(led_visu).beat(id(beat_threshold).state))
+              hue += 64 + random_uint32() % 128;
+            it.all() = ESPHSVColor(hue, 255, 255).to_rgb();
 
 number:
   - platform: template
@@ -231,6 +240,19 @@ number:
     set_action:
       - delay: 500ms
       - lambda: App.safe_reboot();
+  - platform: template
+    id: beat_threshold
+    name: Beat Threshold
+    entity_category: config
+    mode: box
+    # how far the bass has to jump above its average to count as a beat: lower catches more, but also
+    # catches basslines that aren't beats
+    min_value: 1.1
+    max_value: 4
+    step: 0.1
+    initial_value: 1.6
+    restore_value: true
+    optimistic: true
   - platform: template
     id: vu_offset
     name: VU Meter Offset
