@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ### Changed
 
+- No OTA password unless your own config sets `ota_password` in its substitutions, as in Sonocotta's configs.
+
 - Sonocotta's packages follow their `main` branch instead of a pinned commit, so their fixes arrive with every
   build.
 - The config fetches `led_visualizer` from this repo on GitHub, so it can be stored on an ESPHome server as a single
@@ -29,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 - VU Meter runs from orange at the centre through purple to blue, instead of green to red.
 
 ### Fixed
+
+- The device no longer reboots every 15 minutes when no Home Assistant is connected.
 
 - LED colours had red and green swapped: the strip takes its colours in RGB order, not GRB.
 

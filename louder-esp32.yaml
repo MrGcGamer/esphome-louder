@@ -5,6 +5,8 @@
 substitutions:
   name: louder-esp32
   friendly_name: Louder-ESP32
+  # none by default; set `ota_password: !secret ota_password` in the substitutions of your own config for one
+  ota_password: ""
   task_stack_in_psram: "false"
 
   i2s_lrclk_pin: GPIO25
@@ -79,10 +81,13 @@ logger:
   level: INFO
 
 api:
+  # otherwise ESPHome reboots after 15 min without a Home Assistant connection, which a speaker used only
+  # from Music Assistant never has
+  reboot_timeout: 0s
 
 ota:
   platform: esphome
-  password: !secret ota_password
+  password: ${ota_password}
 
 wifi:
   ssid: !secret wifi_ssid
