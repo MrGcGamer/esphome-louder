@@ -125,7 +125,7 @@ external_components:
     components: [a2dp_sink]
   # this repo's own component, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@b65b4b22cf0df59e598c9eee569c721bf8e7fe47
+  - source: github://MrGcGamer/esphome-louder@e4dc31947c68ea6a4212d7e8625d3c5f125b3483
     components: [led_visualizer]
 
 a2dp_sink:
@@ -250,11 +250,12 @@ number:
     name: Beat Threshold
     entity_category: config
     mode: box
-    # how sharply the bass has to jump to count as a beat: lower catches softer kicks, but also bass notes
+    # how sharply the sound has to jump to count as a beat: lower catches softer hits, but below about 1.5 noisy
+    # music (crowds, distorted guitars) starts to set it off too
     min_value: 1.1
     max_value: 4
     step: 0.1
-    initial_value: 1.4
+    initial_value: 1.6
     restore_value: true
     optimistic: true
   - platform: template

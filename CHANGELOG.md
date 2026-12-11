@@ -14,9 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 - `led_visualizer` speaker component: taps the audio on its way to the DAC and drives VU meter and spectrum
   effects on the LED strip for every source.
 - LED Count setting: sets the strip length without a rebuild (the device restarts to apply it).
-- Beat Color effect: the whole strip changes colour on each beat, detected from sharp rises in the bass of the
-  playing audio, so it keeps up with techno whose bassline fills the gaps between kicks,
-  with a Beat Threshold setting for how big a jump counts.
+- Beat Color effect: the whole strip changes colour on each beat, detected from sharp rises across the whole
+  spectrum of the playing audio, so kicks, snares and hi-hats all count, and techno whose bassline fills the
+  gaps between kicks still registers. A Beat Threshold setting sets how big a jump counts.
 - VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
   centre can sit between two LEDs.
 
