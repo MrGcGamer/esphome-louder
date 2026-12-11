@@ -59,8 +59,8 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   /// Fills `n` (capped at MAX_BANDS) log-spaced spectrum bands from 50 Hz to 16 kHz, each mapped like level().
   void bands(float *out, int n, float range_db = 60.0f);
   /// True on the call that hears a beat: the sound jumping to `threshold` times where it just was, across
-  /// BEAT_BANDS bands from 50 Hz to 16 kHz. Call from the main loop only.
-  bool beat(float threshold = 1.6f);
+  /// BEAT_BANDS bands from 50 Hz to 16 kHz, at most `max_per_minute` times a minute. Call from the main loop only.
+  bool beat(float threshold = 1.6f, float max_per_minute = 300);
 
  protected:
   struct Frame {

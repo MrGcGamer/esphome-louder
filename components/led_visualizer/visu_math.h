@@ -95,8 +95,6 @@ template<int N> class BeatDetector {
   // fast, so it rests in the gap before the next hit, but not instantly, or it would sink into every flicker.
   static constexpr float RISE_MS = 80;
   static constexpr float FALL_MS = 40;
-  // 300 BPM; also stops one drum hit, which lasts several calls, counting twice
-  static constexpr uint32_t COOLDOWN_MS = 200;
   // 50 dB below full scale in all bands together, so a quiet passage or a fade-out never triggers
   static constexpr float FLOOR = 1e-5f;
   // a band this quiet counts as silent, so noise flickering in an empty band isn't a rise
@@ -104,7 +102,9 @@ template<int N> class BeatDetector {
   // 10 dB: caps what one band can add, so a single loud band can't stand in for a hit across several
   static constexpr float MAX_RISE = 10;
 
-  bool update(const float *in, uint32_t now_ms, float threshold) {
+  /// `cooldown_ms` is the least time between beats. Under about 100 ms, one drum hit, which lasts several
+  /// calls, can count twice.
+  bool update(const float *in, uint32_t now_ms, float threshold, uint32_t cooldown_ms = 200) {
     // averaged with the previous call, which halves the flicker
     float energy[N];
     for (int b = 0; b < N; b++)
@@ -123,7 +123,7 @@ template<int N> class BeatDetector {
       const float rise = std::max(energy[b], BAND_FLOOR) / std::max(this->reference_[b], BAND_FLOOR);
       log_rise += std::log(std::clamp(rise, 1.0f, MAX_RISE));
     }
-    const bool beat = total > FLOOR && std::exp(log_rise / N) > threshold && now_ms - this->last_beat_ms_ >= COOLDOWN_MS;
+    const bool beat = total > FLOOR && std::exp(log_rise / N) > threshold && now_ms - this->last_beat_ms_ >= cooldown_ms;
     if (beat)
       this->last_beat_ms_ = now_ms;
     const float dt = now_ms - this->last_ms_;
