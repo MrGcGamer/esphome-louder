@@ -16,7 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 - LED Count setting: sets the strip length without a rebuild (the device restarts to apply it).
 - Beat Color effect: the whole strip changes colour on each beat, detected from sharp rises across the whole
   spectrum of the playing audio, so kicks, snares and hi-hats all count, and techno whose bassline fills the
-  gaps between kicks still registers. A Beat Threshold setting sets how big a jump counts.
+  gaps between kicks still registers. A Beat Threshold setting sets how big a jump counts, and Beat Max Rate
+  how many colour changes a minute it may make at most.
 - VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
   centre can sit between two LEDs.
 
