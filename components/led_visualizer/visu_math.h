@@ -74,34 +74,62 @@ inline float band_power(const float *re, const float *im, int fft_n, uint32_t sa
   return sum / (full_scale * full_scale);
 }
 
-/// Flags a beat when the energy jumps above `threshold` times where it just was. A kick drum hits within a few
-/// milliseconds, while a bassline or a fade-in swells over many, so this picks the kicks out even of techno,
-/// whose bass never really drops between them.
-class BeatDetector {
+/// Fills `n` log-spaced bands between `low_hz` and `high_hz` with their band_power().
+inline void band_powers(const float *re, const float *im, int fft_n, uint32_t sample_rate, float low_hz,
+                        float high_hz, float *out, int n) {
+  for (int b = 0; b < n; b++)
+    out[b] = band_power(re, im, fft_n, sample_rate, low_hz * std::pow(high_hz / low_hz, static_cast<float>(b) / n),
+                        low_hz * std::pow(high_hz / low_hz, static_cast<float>(b + 1) / n));
+}
+
+/// Flags a beat when the energy of N bands jumps to `threshold` times where it just was, on geometric average
+/// across them. A drum hits within a few milliseconds, while a bassline or a fade-in swells over many, so this
+/// picks the hits out even of techno, whose bass never really drops between kicks. Across many bands, one
+/// band alone can't trigger it: a kick lifts the lows, a snare the mids, a hi-hat the highs.
+///
+/// One band is not enough on real music: two notes sharing an FFT bin beat against each other, so a narrow
+/// band flickers from frame to frame and every flicker reads as a jump.
+template<int N> class BeatDetector {
  public:
-  // How fast the reference follows the energy back up: slow next to a kick's attack, quick next to a swell.
-  // It drops instantly, so it rests in the gap before the next kick.
+  // How fast each reference follows its band: up slowly next to a drum's attack, quick next to a swell; down
+  // fast, so it rests in the gap before the next hit, but not instantly, or it would sink into every flicker.
   static constexpr float RISE_MS = 80;
+  static constexpr float FALL_MS = 40;
   // 300 BPM; also stops one drum hit, which lasts several calls, counting twice
   static constexpr uint32_t COOLDOWN_MS = 200;
-  // 50 dB below full scale, so a quiet passage or a fade-out never triggers
+  // 50 dB below full scale in all bands together, so a quiet passage or a fade-out never triggers
   static constexpr float FLOOR = 1e-5f;
+  // a band this quiet counts as silent, so noise flickering in an empty band isn't a rise
+  static constexpr float BAND_FLOOR = 1e-6f;
+  // 10 dB: caps what one band can add, so a single loud band can't stand in for a hit across several
+  static constexpr float MAX_RISE = 10;
 
-  bool update(float energy, uint32_t now_ms, float threshold) {
+  bool update(const float *in, uint32_t now_ms, float threshold) {
+    // averaged with the previous call, which halves the flicker
+    float energy[N];
+    for (int b = 0; b < N; b++)
+      energy[b] = this->primed_ ? 0.5f * (in[b] + this->previous_[b]) : in[b];
+    std::copy(in, in + N, this->previous_);
     if (!this->primed_) {
       this->primed_ = true;
-      this->reference_ = energy;
+      std::copy(energy, energy + N, this->reference_);
       this->last_ms_ = now_ms;
       return false;
     }
-    const bool beat = energy > FLOOR && energy > threshold * this->reference_ &&
-                      now_ms - this->last_beat_ms_ >= COOLDOWN_MS;
+    float total = 0, log_rise = 0;
+    for (int b = 0; b < N; b++) {
+      total += energy[b];
+      // only rises count; a band fading out says nothing against a hit in another
+      const float rise = std::max(energy[b], BAND_FLOOR) / std::max(this->reference_[b], BAND_FLOOR);
+      log_rise += std::log(std::clamp(rise, 1.0f, MAX_RISE));
+    }
+    const bool beat = total > FLOOR && std::exp(log_rise / N) > threshold && now_ms - this->last_beat_ms_ >= COOLDOWN_MS;
     if (beat)
       this->last_beat_ms_ = now_ms;
-    if (energy < this->reference_) {
-      this->reference_ = energy;
-    } else {
-      this->reference_ += std::min(1.0f, (now_ms - this->last_ms_) / RISE_MS) * (energy - this->reference_);
+    const float dt = now_ms - this->last_ms_;
+    for (int b = 0; b < N; b++) {
+      float &ref = this->reference_[b];
+      ref += std::min(1.0f, dt / (energy[b] < ref ? FALL_MS : RISE_MS)) * (energy[b] - ref);
     }
     this->last_ms_ = now_ms;
     return beat;
@@ -109,7 +137,8 @@ class BeatDetector {
 
  protected:
   bool primed_{false};
-  float reference_{0};
+  float reference_[N]{};
+  float previous_[N]{};
   uint32_t last_ms_{0};
   uint32_t last_beat_ms_{0};
 };

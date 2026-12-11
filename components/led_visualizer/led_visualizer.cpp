@@ -165,9 +165,10 @@ bool LedVisualizer::beat(float threshold) {
   if (!this->window_())
     return false;
   this->spectrum_();
-  const float bass =
-      math::band_power(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 40, 150);
-  return this->beat_.update(bass, millis(), threshold);
+  float bands[BEAT_BANDS];
+  math::band_powers(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 50, 16000, bands,
+                    BEAT_BANDS);
+  return this->beat_.update(bands, millis(), threshold);
 }
 
 void LedVisualizer::bands(float *out, int n, float range_db) {
