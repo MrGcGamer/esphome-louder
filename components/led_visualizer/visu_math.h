@@ -74,36 +74,42 @@ inline float band_power(const float *re, const float *im, int fft_n, uint32_t sa
   return sum / (full_scale * full_scale);
 }
 
-/// Flags a beat when the energy jumps above `threshold` times its recent average, the way a kick drum stands
-/// out from the rest of a bar.
+/// Flags a beat when the energy jumps above `threshold` times where it just was. A kick drum hits within a few
+/// milliseconds, while a bassline or a fade-in swells over many, so this picks the kicks out even of techno,
+/// whose bass never really drops between them.
 class BeatDetector {
  public:
-  // spans a few beats, yet follows a song getting louder or quieter
-  static constexpr float AVERAGE_MS = 1000;
-  // 240 BPM; also stops one drum hit, which lasts several calls, counting twice
-  static constexpr uint32_t COOLDOWN_MS = 250;
+  // How fast the reference follows the energy back up: slow next to a kick's attack, quick next to a swell.
+  // It drops instantly, so it rests in the gap before the next kick.
+  static constexpr float RISE_MS = 80;
+  // 300 BPM; also stops one drum hit, which lasts several calls, counting twice
+  static constexpr uint32_t COOLDOWN_MS = 200;
   // 50 dB below full scale, so a quiet passage or a fade-out never triggers
   static constexpr float FLOOR = 1e-5f;
 
   bool update(float energy, uint32_t now_ms, float threshold) {
     if (!this->primed_) {
       this->primed_ = true;
-      this->average_ = energy;
+      this->reference_ = energy;
       this->last_ms_ = now_ms;
       return false;
     }
-    const bool beat = energy > FLOOR && energy > threshold * this->average_ &&
+    const bool beat = energy > FLOOR && energy > threshold * this->reference_ &&
                       now_ms - this->last_beat_ms_ >= COOLDOWN_MS;
     if (beat)
       this->last_beat_ms_ = now_ms;
-    this->average_ += std::min(1.0f, (now_ms - this->last_ms_) / AVERAGE_MS) * (energy - this->average_);
+    if (energy < this->reference_) {
+      this->reference_ = energy;
+    } else {
+      this->reference_ += std::min(1.0f, (now_ms - this->last_ms_) / RISE_MS) * (energy - this->reference_);
+    }
     this->last_ms_ = now_ms;
     return beat;
   }
 
  protected:
   bool primed_{false};
-  float average_{0};
+  float reference_{0};
   uint32_t last_ms_{0};
   uint32_t last_beat_ms_{0};
 };

@@ -54,6 +54,27 @@ int main() {
     beats.update(0.01f, t, 1.6f);
   assert(beats.update(0.05f, t, 1.6f));
 
+  // techno: a kick every beat on top of a bassline that never stops, so the bass is never quiet between kicks
+  for (int bpm : {125, 140, 175}) {
+    BeatDetector techno;
+    const float beat_ms = 60000.0f / bpm;
+    int hits = 0, kicks = 0;
+    for (uint32_t ms = 0; ms < 20000; ms += 16) {
+      const float since = std::fmod(ms, beat_ms);
+      if (since < 16 && ms > 0)
+        kicks++;
+      const float wobble = 1 + 0.1f * std::sin(ms * 0.05f);
+      hits += techno.update((0.02f + 0.04f * std::exp(-since / 60)) * wobble, ms, 1.6f);
+    }
+    std::printf("%d BPM: %d of %d kicks\n", bpm, hits, kicks);
+    assert(hits >= kicks - 1 && hits <= kicks + 1);
+  }
+
+  // a bassline swelling to five times as loud over two seconds is not a beat
+  BeatDetector swell;
+  for (uint32_t ms = 0; ms < 2000; ms += 16)
+    assert(!swell.update(0.01f * std::pow(5.0f, ms / 2000.0f), ms, 1.6f));
+
   BeatDetector quiet;
   for (int i = 0; i < 100; i++, t += 16)
     quiet.update(1e-7f, t, 1.6f);
