@@ -101,6 +101,63 @@ int main() {
   assert(wide.update(snare, t, 1.4f));
   assert(!narrow.update(one, t, 1.4f));
 
+  // LevelMeter: the fall is linear in time whatever the call spacing, a rise is near-instant, gaps are clamped
+  {
+    LevelMeter at16, at32;
+    at16.update(1, 0, 800);
+    at32.update(1, 0, 800);
+    at16.update(1, 50, 800);  // settle at the top
+    at32.update(1, 50, 800);
+    float v16 = 0, v32 = 0;
+    // 384 ms: 24 calls 16 ms apart, or 12 calls 32 ms apart
+    for (uint32_t ms = 50 + 16; ms <= 50 + 384; ms += 16)
+      v16 = at16.update(0, ms, 800);
+    for (uint32_t ms = 50 + 32; ms <= 50 + 384; ms += 32)
+      v32 = at32.update(0, ms, 800);
+    std::printf("level meter after 384 ms of silence: %.3f (16 ms calls), %.3f (32 ms calls)\n", v16, v32);
+    assert(std::abs(v16 - (1 - 384.0f / 800)) < 1e-3f && std::abs(v32 - v16) < 1e-3f);
+    // linear: the rest empties it in the remaining 416 ms
+    for (uint32_t ms = 50 + 400; ms <= 50 + 800; ms += 16)
+      v16 = at16.update(0, ms, 800);
+    assert(v16 < 1e-4f);
+
+    LevelMeter rise;
+    rise.update(0, 0, 800);
+    float v = 0;
+    for (uint32_t ms = 16; ms <= 48; ms += 16)
+      v = rise.update(1, ms, 800);
+    assert(v > 0.99f);
+
+    LevelMeter gap;
+    gap.update(1, 0, 800);
+    gap.update(1, 50, 800);
+    // a 5 s gap counts as MAX_DT_MS: down by 100/800, not empty
+    assert(std::abs(gap.update(0, 5050, 800) - (1 - LevelMeter::MAX_DT_MS / 800)) < 1e-4f);
+  }
+
+  // window_end: trails what was played, stays within the ring, and works across the counters' wrap
+  {
+    constexpr uint32_t RING = 1 << 15, WIN = 1024;
+    uint32_t end = 0;
+    // normal: written 5000, played 3000 → ends at 3000
+    assert(window_end(5000, 3000, 5000, 0, RING, WIN, &end) && end == 3000);
+    // delay pushes it further back
+    assert(window_end(5000, 3000, 5000, 500, RING, WIN, &end) && end == 2500);
+    // not a full window behind it yet
+    assert(!window_end(1500, 800, 1500, 0, RING, WIN, &end));
+    // played ahead of written (padding): clamped to the write head
+    assert(window_end(5000, 6000, 5000, 0, RING, WIN, &end) && end == 5000);
+    // further behind than the ring holds: clamped to the oldest full window
+    assert(window_end(100000, 10, RING, 0, RING, WIN, &end) && end == 100000 - (RING - WIN));
+    // written has wrapped, played not yet: same answer as 2000 frames apart anywhere else
+    assert(window_end(500, 0xFFFFFFFFu - 1499, RING, 0, RING, WIN, &end) && end == 0xFFFFFFFFu - 1499);
+    // both wrapped
+    assert(window_end(9000, 7000, RING, 0, RING, WIN, &end) && end == 7000);
+    // the end can lie across the wrap and still index the ring consistently, as RING divides 2^32
+    assert(window_end(100, 0xFFFFFF00u, RING, 0, RING, WIN, &end) && end == 0xFFFFFF00u);
+    assert((end - WIN) % RING == (0xFFFFFF00u - WIN) % RING);
+  }
+
   // The whole chain, on synthesised 140 BPM techno: kick on the beat, hi-hat off it, a sawtooth bassline and a
   // pad that never stop. Then steady noise (rain, a crowd), which has no hits at all.
   constexpr int AUDIO_RATE = 44100, HOP = AUDIO_RATE * 16 / 1000, SECONDS = 20;

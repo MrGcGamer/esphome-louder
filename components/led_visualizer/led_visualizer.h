@@ -53,11 +53,12 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   void set_output_speaker(speaker::Speaker *speaker) { this->output_speaker_ = speaker; }
   void set_delay(uint32_t delay_ms) { this->delay_ms_ = delay_ms; }
 
-  /// Mono (L+R)/2 RMS level mapped from [-range_db, 0] dBFS onto [0, 1]. Peaks fall back gradually, and the
-  /// value decays to 0 once playback stops. Call from the main loop only (light effects).
-  float level(float range_db = 48.0f);
+  /// Mono (L+R)/2 RMS level mapped from [-range_db, 0] dBFS onto [0, 1]. Rises quickly and falls steadily, a
+  /// full bar emptying in `release_ms`, down to 0 once playback stops or stalls. Call from the main loop only
+  /// (light effects).
+  float level(float range_db = 48.0f, float release_ms = 800.0f);
   /// Fills `n` (capped at MAX_BANDS) log-spaced spectrum bands from 50 Hz to 16 kHz, each mapped like level().
-  void bands(float *out, int n, float range_db = 60.0f);
+  void bands(float *out, int n, float range_db = 60.0f, float release_ms = 400.0f);
   /// True on the call that hears a beat: the sound jumping to `threshold` times where it just was, across
   /// BEAT_BANDS bands from 50 Hz to 16 kHz, at most `max_per_minute` times a minute. Call from the main loop only.
   bool beat(float threshold = 1.6f, float max_per_minute = 300);
@@ -83,12 +84,17 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   // buffer's length, so the two only overlap if the main loop stalls; the cost then is one garbled frame.
   std::atomic<uint32_t> written_{0};
   std::atomic<uint32_t> played_{0};
+  // frames written since start(), saturating at RING_FRAMES: unlike written_, it never wraps
+  std::atomic<uint32_t> captured_{0};
+  // main loop only: when played_ last moved, to tell a pause or an idle source from playback
+  uint32_t seen_played_{0};
+  uint32_t played_moved_ms_{0};
   uint8_t carry_[4];
   uint8_t carry_len_{0};
 
   float *re_{nullptr}, *im_{nullptr}, *hann_{nullptr}, *cos_t_{nullptr}, *sin_t_{nullptr};
-  float level_{0};
-  float bands_[MAX_BANDS]{};
+  math::LevelMeter level_meter_;
+  math::LevelMeter band_meters_[MAX_BANDS];
   math::BeatDetector<BEAT_BANDS> beat_;
   uint32_t delay_ms_{0};
 };

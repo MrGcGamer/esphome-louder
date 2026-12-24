@@ -143,4 +143,52 @@ template<int N> class BeatDetector {
   uint32_t last_beat_ms_{0};
 };
 
+/// Smooths a 0..1 level: rises with a short time constant, falls at a fixed rate. As the level is already a dB
+/// scale mapped onto 0..1, that is a constant number of dB per second, the way a meter's needle falls; a fall
+/// in proportion to the value instead would drop the higher bar faster. Driven by elapsed time, not calls,
+/// because the light effects skip frames.
+class LevelMeter {
+ public:
+  // fast enough to follow a drum hit, slow enough not to jump with every sample of a 23 ms window
+  static constexpr float ATTACK_MS = 10;
+  // a gap longer than this (an effect switched back on) moves the meter as far as this, not a whole fall
+  static constexpr float MAX_DT_MS = 100;
+
+  /// `release_ms` is how long a full bar takes to empty.
+  float update(float raw, uint32_t now_ms, float release_ms) {
+    const float dt = this->primed_ ? std::min<float>(now_ms - this->last_ms_, MAX_DT_MS) : 0;
+    this->primed_ = true;
+    this->last_ms_ = now_ms;
+    if (raw > this->value_) {
+      this->value_ += std::min(1.0f, dt / ATTACK_MS) * (raw - this->value_);
+    } else {
+      this->value_ = std::max(raw, this->value_ - dt / release_ms);
+    }
+    return this->value_;
+  }
+
+ protected:
+  bool primed_{false};
+  float value_{0};
+  uint32_t last_ms_{0};
+};
+
+/// Where in a ring of `ring` frames the analysis window of `window` frames ends: `delay` frames before what was
+/// last played, kept within what the ring still holds and no further ahead than what was written. `captured` is
+/// how many frames were written since playback started (saturating at the ring's size). False when there isn't
+/// a full window behind that point yet.
+///
+/// The counters wrap after 2^32 frames (27 h at 44.1 kHz) and needn't wrap together, so only their difference
+/// is used, never one counter on its own.
+inline bool window_end(uint32_t written, uint32_t played, uint32_t captured, uint32_t delay, uint32_t ring,
+                       uint32_t window, uint32_t *end) {
+  // the output speaker can report more played than was written (silence it padded with), hence signed
+  int64_t behind = static_cast<int64_t>(static_cast<int32_t>(written - played)) + delay;
+  behind = std::clamp<int64_t>(behind, 0, ring - window);
+  if (captured < behind + window)
+    return false;
+  *end = written - static_cast<uint32_t>(behind);
+  return true;
+}
+
 }  // namespace esphome::led_visualizer::math

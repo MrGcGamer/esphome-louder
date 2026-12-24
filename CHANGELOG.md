@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   spectrum of the playing audio, so kicks, snares and hi-hats all count, and techno whose bassline fills the
   gaps between kicks still registers. A Beat Threshold setting sets how big a jump counts, and Beat Max Rate
   how many colour changes a minute it may make at most.
+- VU Meter Range and VU Meter Release settings: how many dB the bar spans, and how long a full bar takes to
+  empty.
 - VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
   centre can sit between two LEDs.
 
@@ -25,20 +27,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 - No OTA password by default. The OTA block has the id `ota_esphome`, so your own config can extend it with a
   password or with encryption.
-
 - Sonocotta's packages follow their `main` branch instead of a pinned commit, so their fixes arrive with every
   build.
 - The config fetches `led_visualizer` from this repo on GitHub, so it can be stored on an ESPHome server as a single
   file.
-
 - VU Meter runs from orange at the centre through purple to blue, instead of green to red.
 
 ### Fixed
 
+- VU Meter flickered: it snapped to every peak and then collapsed, losing most of its length in a fifth of a
+  second, the LED at its tip blinked, and it fell faster or slower as frames were skipped. It now falls at a
+  steady rate in time, and the tip LED dims instead of blinking.
+- Stray LEDs flashing for a moment on every effect: the strip's driver gets more buffer, in internal RAM, so a busy
+  Wi-Fi or Bluetooth is less likely to make it send old data again.
+- VU Meter and Spectrum froze lit when playback paused or a source went idle; they now fall to zero.
 - The device no longer reboots every 15 minutes when no Home Assistant is connected.
-
 - LED colours had red and green swapped: the strip takes its colours in RGB order, not GRB.
-
 - Audio played at a third of its speed: the visualizer now hands the stream format on to the I2S speaker.
 - Choppy Bluetooth: the audio chain runs at 44.1 kHz, so phone audio is no longer resampled.
 - Short Bluetooth stalls: the media input buffer holds 1 s instead of 100 ms, so bursts aren't dropped.
