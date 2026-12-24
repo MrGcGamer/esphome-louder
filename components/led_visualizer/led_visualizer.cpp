@@ -132,6 +132,11 @@ void LedVisualizer::capture_(const uint8_t *data, size_t length) {
 bool LedVisualizer::window_() {
   if (this->ring_ == nullptr || !this->is_running())
     return false;
+#ifdef USE_SWITCH
+  // With the DAC off nothing is heard, though the buffers behind it can take seconds to run empty.
+  if (this->dac_switch_ != nullptr && !this->dac_switch_->state)
+    return false;
+#endif
   // A pause, or a source going idle, can leave the output speaker running while nothing plays; without this
   // the same last window would be analysed again and again, freezing the lights.
   const uint32_t played = this->played_.load(std::memory_order_relaxed);

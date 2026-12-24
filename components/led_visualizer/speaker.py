@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import audio, speaker
+from esphome.components import audio, speaker, switch
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
@@ -16,6 +16,8 @@ from esphome.types import ConfigType
 from . import led_visualizer_ns
 
 AUTO_LOAD = ["audio"]
+
+CONF_DAC_SWITCH = "dac_switch"
 
 LedVisualizer = led_visualizer_ns.class_(
     "LedVisualizer", cg.Component, speaker.Speaker
@@ -46,6 +48,8 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(LedVisualizer),
             cv.Required(CONF_OUTPUT_SPEAKER): cv.use_id(speaker.Speaker),
+            # the effects hear silence while it is off, even if audio is still being played out
+            cv.Optional(CONF_DAC_SWITCH): cv.use_id(switch.Switch),
             # holds the lights back further, for latency after the output speaker reports audio as played
             cv.Optional(CONF_DELAY, default="0ms"): cv.All(
                 cv.positive_time_period_milliseconds,
@@ -67,3 +71,5 @@ async def to_code(config: ConfigType) -> None:
     out = await cg.get_variable(config[CONF_OUTPUT_SPEAKER])
     cg.add(var.set_output_speaker(out))
     cg.add(var.set_delay(config[CONF_DELAY].total_milliseconds))
+    if dac_switch := config.get(CONF_DAC_SWITCH):
+        cg.add(var.set_dac_switch(await cg.get_variable(dac_switch)))

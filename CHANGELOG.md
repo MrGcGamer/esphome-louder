@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   how many colour changes a minute it may make at most.
 - VU Meter Range and VU Meter Release settings: how many dB the bar spans, and how long a full bar takes to
   empty.
+- VU Meter colours: the light's colour sets the centre of the bar (orange while it is white), and a VU Meter Color
+  Range setting how far round the colour wheel the bar runs from there.
 - VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
   centre can sit between two LEDs.
 
@@ -42,6 +44,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   `spi_clockless_led_strip` light), which sends each frame in one go. The old driver had to refill a small buffer
   during each frame, and sent old data again when Wi-Fi or Bluetooth made it late.
 - VU Meter and Spectrum froze lit when playback paused or a source went idle; they now fall to zero.
+- The effects ran on for up to 2 s after the sound stopped, following audio still in the buffers after the DAC was
+  switched off.
 - The device no longer reboots every 15 minutes when no Home Assistant is connected.
 - LED colours had red and green swapped: the strip takes its colours in RGB order, not GRB.
 - Audio played at a third of its speed: the visualizer now hands the stream format on to the I2S speaker.

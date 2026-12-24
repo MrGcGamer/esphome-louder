@@ -4,6 +4,10 @@
 
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
+#ifdef USE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 
 #include "visu_math.h"
 
@@ -52,6 +56,9 @@ class LedVisualizer final : public Component, public speaker::Speaker {
 
   void set_output_speaker(speaker::Speaker *speaker) { this->output_speaker_ = speaker; }
   void set_delay(uint32_t delay_ms) { this->delay_ms_ = delay_ms; }
+#ifdef USE_SWITCH
+  void set_dac_switch(switch_::Switch *dac_switch) { this->dac_switch_ = dac_switch; }
+#endif
 
   /// Mono (L+R)/2 RMS level mapped from [-range_db, 0] dBFS onto [0, 1]. Rises quickly and falls steadily, a
   /// full bar emptying in `release_ms`, down to 0 once playback stops or stalls. Call from the main loop only
@@ -74,6 +81,9 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   void spectrum_();
 
   speaker::Speaker *output_speaker_{nullptr};
+#ifdef USE_SWITCH
+  switch_::Switch *dac_switch_{nullptr};
+#endif
 
   // 2^15 frames is 680 ms at 48 kHz: the output speaker's buffer (500 ms), DMA and `delay` all have to fit
   // behind the write head, or the window ends up ahead of what is audible
