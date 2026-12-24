@@ -49,7 +49,7 @@ esphome:
       - lambda: |-
           float n;
           if (id(led_count).make_entity_preference<float>().load(&n) && n >= 1)
-            static_cast<esp32_rmt_led_strip::ESP32RMTLEDStripLightOutput *>(id(rgb_front_led).get_output())
+            static_cast<spi_clockless_led_strip::SPIClocklessLEDStrip *>(id(rgb_front_led).get_output())
                 ->set_num_leds(n);
 
 esp32:
@@ -74,8 +74,6 @@ esp32:
       # from PxPert's Sendspin + A2DP config: one phone at a time
       CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN: "1"
       CONFIG_BT_ACL_CONNECTIONS: "1"
-      # lets the LED strip's refill interrupt run during flash writes
-      CONFIG_RMT_TX_ISR_CACHE_SAFE: "y"
 
 logger:
   level: INFO
@@ -116,7 +114,6 @@ packages:
       - firmware/esphome/packages/sendspin-addon-dac-enable.yaml
       - firmware/esphome/packages/sendspin-addon-tas58xx.yaml
       - firmware/esphome/packages/sendspin-addon-esp32.yaml
-      - firmware/esphome/packages/light.yaml
       - firmware/esphome/packages/ir-receiver.yaml
       - firmware/esphome/packages/monitoring.yaml
       - firmware/esphome/packages/monitoring-wifi.yaml
@@ -125,10 +122,10 @@ packages:
 external_components:
   - source: github://PxPert/a2dp_sink@4e6ab3864f7c08d8f931170a116d43c22d49767e
     components: [a2dp_sink]
-  # this repo's own component, fetched so the file works on its own on an ESPHome server; bump the ref after
+  # this repo's own components, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@92f7e7c2391d5e45125f421d3b1c6813b3928594
-    components: [led_visualizer]
+  - source: github://MrGcGamer/esphome-louder@64aefce915c401abebb3e9416a56e25a5103c8a6
+    components: [led_visualizer, spi_clockless_led_strip]
 
 a2dp_sink:
   id: bt_hub
@@ -185,14 +182,16 @@ speaker:
     num_channels: 2
 
 light:
-  - id: !extend rgb_front_led
-    # this strip takes red first; the package's GRB swapped red and green
+  # replaces Sonocotta's light.yaml, whose RMT driver is late to refill its buffer when Wi-Fi or Bluetooth is busy
+  # and then sends old LEDs again, which flashes stray ones
+  - platform: spi_clockless_led_strip
+    id: rgb_front_led
+    name: "${friendly_name} LED"
+    pin: ${rgb_led_pin}
+    num_leds: ${num_leds}
+    # this strip takes red first
     channel_colors: RGB
-    # The RMT peripheral only buffers part of a frame, and when Wi-Fi or Bluetooth delays its refill it sends old
-    # LEDs again, which flashes stray ones. So it gets all the RMT memory the IR receiver leaves (512 - 192), and
-    # a frame buffer in internal RAM, which CONFIG_RMT_TX_ISR_CACHE_SAFE needs too.
-    rmt_symbols: 320
-    use_psram: false
+    default_transition_length: 0s
     # comes back on with the last effect after a reboot, so the strip is always on unless switched off
     restore_mode: RESTORE_DEFAULT_ON
     resume_effect: true
