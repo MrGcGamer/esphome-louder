@@ -38,8 +38,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 - VU Meter flickered: it snapped to every peak and then collapsed, losing most of its length in a fifth of a
   second, the LED at its tip blinked, and it fell faster or slower as frames were skipped. It now falls at a
   steady rate in time, and the tip LED dims instead of blinking.
-- Stray LEDs flashing for a moment on every effect: the strip's driver gets more buffer, in internal RAM, so a busy
-  Wi-Fi or Bluetooth is less likely to make it send old data again.
+- Stray LEDs flashing for a moment on every effect: the strip now runs from an SPI port (new
+  `spi_clockless_led_strip` light), which sends each frame in one go. The old driver had to refill a small buffer
+  during each frame, and sent old data again when Wi-Fi or Bluetooth made it late.
 - VU Meter and Spectrum froze lit when playback paused or a source went idle; they now fall to zero.
 - The device no longer reboots every 15 minutes when no Home Assistant is connected.
 - LED colours had red and green swapped: the strip takes its colours in RGB order, not GRB.
