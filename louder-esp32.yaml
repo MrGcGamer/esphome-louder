@@ -124,7 +124,7 @@ external_components:
     components: [a2dp_sink]
   # this repo's own components, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@64aefce915c401abebb3e9416a56e25a5103c8a6
+  - source: github://MrGcGamer/esphome-louder@be6477c1105d3b13417067530b688c4482b1874b
     components: [led_visualizer, spi_clockless_led_strip]
 
 a2dp_sink:
@@ -176,6 +176,7 @@ speaker:
   - platform: led_visualizer
     id: led_visu
     output_speaker: i2s_speaker_id
+    dac_switch: enable_dac
     # spelled out because the mixer validates against this before it could be inherited from i2s_speaker_id
     sample_rate: ${audio_sample_rate}
     bits_per_sample: 16
@@ -204,12 +205,21 @@ light:
             it.all() = Color::BLACK;
             // grows both ways from its centre, wrapping round the ends so a strip laid in a loop works.
             // The centre can fall between two LEDs (offset in half steps), so an even ring splits evenly.
-            // Offset 0 puts it in the middle. Orange at the centre, down the hue wheel through red and purple
-            // to blue at the far end (orange 28, blue 160, wrapping through 0).
+            // Offset 0 puts it in the middle.
             const float centre = std::fmod((n - 1) / 2.0f + id(vu_offset).state, n);
             const float far = n / 2.0f;
             // far + 1, so the outermost LED reaches full brightness at full scale
             const float lit = id(led_visu).level(id(vu_range).state, id(vu_release).state) * (far + 1.0f);
+            // the light's own colour at the centre, from where the hue turns by vu_color_range towards the far end
+            int hue;
+            float saturation, value, r, g, b;
+            rgb_to_hsv(current_color.r / 255.0f, current_color.g / 255.0f, current_color.b / 255.0f, hue, saturation,
+                       value);
+            // white, which the light starts out as, has no hue to turn: orange instead
+            if (saturation < 0.05f) {
+              hue = 24;
+              saturation = 1;
+            }
             for (int i = 0; i < n; i++) {
               const float d = std::min(std::abs(i - centre), n - std::abs(i - centre));
               // the tip LED is lit as far as the level reaches into it, or it blinks whenever the level hovers
@@ -217,7 +227,9 @@ light:
               const float f = std::clamp(lit - d, 0.0f, 1.0f);
               if (f <= 0)
                 continue;
-              const Color c = ESPHSVColor((uint8_t) (28 - (int) (124 * d / far)), 255, 255).to_rgb();
+              // + 360, as the range can take the hue below 0
+              hsv_to_rgb((hue + 360 + (int) (id(vu_color_range).state * d / far)) % 360, saturation, 1.0f, r, g, b);
+              const Color c(r * 255, g * 255, b * 255);
               it[i] = f >= 1.0f ? c : c * (uint8_t) (f * 255);
             }
       - addressable_lambda:
@@ -309,6 +321,20 @@ number:
     max_value: 3000
     step: 50
     initial_value: 800
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: vu_color_range
+    name: VU Meter Color Range
+    entity_category: config
+    mode: box
+    unit_of_measurement: "°"
+    # how far round the colour wheel the bar runs from the light's colour at its centre: 0 is one colour, -145 takes
+    # orange through red and purple to blue, and -120 takes green through yellow to red
+    min_value: -360
+    max_value: 360
+    step: 5
+    initial_value: -145
     restore_value: true
     optimistic: true
   - platform: template
