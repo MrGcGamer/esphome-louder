@@ -74,6 +74,8 @@ esp32:
       # from PxPert's Sendspin + A2DP config: one phone at a time
       CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN: "1"
       CONFIG_BT_ACL_CONNECTIONS: "1"
+      # lets the LED strip's refill interrupt run during flash writes
+      CONFIG_RMT_TX_ISR_CACHE_SAFE: "y"
 
 logger:
   level: INFO
@@ -125,7 +127,7 @@ external_components:
     components: [a2dp_sink]
   # this repo's own component, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@de8d857e1c835ed15f850d402de7080dddf8f32f
+  - source: github://MrGcGamer/esphome-louder@92f7e7c2391d5e45125f421d3b1c6813b3928594
     components: [led_visualizer]
 
 a2dp_sink:
@@ -186,6 +188,11 @@ light:
   - id: !extend rgb_front_led
     # this strip takes red first; the package's GRB swapped red and green
     channel_colors: RGB
+    # The RMT peripheral only buffers part of a frame, and when Wi-Fi or Bluetooth delays its refill it sends old
+    # LEDs again, which flashes stray ones. So it gets all the RMT memory the IR receiver leaves (512 - 192), and
+    # a frame buffer in internal RAM, which CONFIG_RMT_TX_ISR_CACHE_SAFE needs too.
+    rmt_symbols: 320
+    use_psram: false
     # comes back on with the last effect after a reboot, so the strip is always on unless switched off
     restore_mode: RESTORE_DEFAULT_ON
     resume_effect: true
@@ -202,11 +209,17 @@ light:
             // to blue at the far end (orange 28, blue 160, wrapping through 0).
             const float centre = std::fmod((n - 1) / 2.0f + id(vu_offset).state, n);
             const float far = n / 2.0f;
-            const float lit = id(led_visu).level() * (far + 0.5f);
+            // far + 1, so the outermost LED reaches full brightness at full scale
+            const float lit = id(led_visu).level(id(vu_range).state, id(vu_release).state) * (far + 1.0f);
             for (int i = 0; i < n; i++) {
               const float d = std::min(std::abs(i - centre), n - std::abs(i - centre));
-              if (d < lit)
-                it[i] = Color(ESPHSVColor((uint8_t) (28 - (int) (124 * d / far)), 255, 255).to_rgb());
+              // the tip LED is lit as far as the level reaches into it, or it blinks whenever the level hovers
+              // at an LED's edge
+              const float f = std::clamp(lit - d, 0.0f, 1.0f);
+              if (f <= 0)
+                continue;
+              const Color c = ESPHSVColor((uint8_t) (28 - (int) (124 * d / far)), 255, 255).to_rgb();
+              it[i] = f >= 1.0f ? c : c * (uint8_t) (f * 255);
             }
       - addressable_lambda:
           name: Spectrum
@@ -270,6 +283,33 @@ number:
     max_value: 600
     step: 10
     initial_value: 300
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: vu_range
+    name: VU Meter Range
+    entity_category: config
+    mode: box
+    unit_of_measurement: dB
+    # the loudness span from an empty to a full bar: smaller is livelier on loudly mastered music, which only
+    # swings a few dB; larger still shows quiet passages
+    min_value: 12
+    max_value: 60
+    step: 1
+    initial_value: 30
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: vu_release
+    name: VU Meter Release
+    entity_category: config
+    mode: box
+    unit_of_measurement: ms
+    # how long a full bar takes to empty
+    min_value: 200
+    max_value: 3000
+    step: 50
+    initial_value: 800
     restore_value: true
     optimistic: true
   - platform: template
