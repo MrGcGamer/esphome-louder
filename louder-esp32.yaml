@@ -124,7 +124,7 @@ external_components:
     components: [a2dp_sink]
   # this repo's own components, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@be6477c1105d3b13417067530b688c4482b1874b
+  - source: github://MrGcGamer/esphome-louder@da791ee8b186214358b76b8d8ff06929adaa405f
     components: [led_visualizer, spi_clockless_led_strip]
 
 a2dp_sink:
@@ -157,6 +157,14 @@ switch:
     a2dp_sink_id: bt_hub
     name: Bluetooth
     restore_mode: RESTORE_DEFAULT_ON
+  # colours the VU Meter from the cover art when Music Assistant sends one; otherwise, and when off, the light's
+  # colour and VU Meter Color Range apply
+  - platform: template
+    id: vu_cover_colors
+    name: VU Meter Cover Colors
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
 
 speaker:
   - id: !extend i2s_speaker_id
@@ -177,6 +185,7 @@ speaker:
     id: led_visu
     output_speaker: i2s_speaker_id
     dac_switch: enable_dac
+    sendspin_id: sendspin_hub
     # spelled out because the mixer validates against this before it could be inherited from i2s_speaker_id
     sample_rate: ${audio_sample_rate}
     bits_per_sample: 16
@@ -210,6 +219,16 @@ light:
             const float far = n / 2.0f;
             // far + 1, so the outermost LED reaches full brightness at full scale
             const float lit = id(led_visu).level(id(vu_range).state, id(vu_release).state) * (far + 1.0f);
+            // Only looked up while something plays: the cover is gone as soon as the music stops, and the bar would
+            // change colour while it falls. Bluetooth has none, but the last one from Sendspin may still be there.
+            static bool has_cover = false;
+            static Color cover_main, cover_accent;
+            if (id(sendspin_source).get_state() == media_source::MediaSourceState::PLAYING) {
+              has_cover = id(led_visu).cover_colors(cover_main, cover_accent);
+            } else if (id(bluetooth_source).get_state() == media_source::MediaSourceState::PLAYING) {
+              has_cover = false;
+            }
+            const bool use_cover = has_cover && id(vu_cover_colors).state;
             // the light's own colour at the centre, from where the hue turns by vu_color_range towards the far end
             int hue;
             float saturation, value, r, g, b;
@@ -227,9 +246,14 @@ light:
               const float f = std::clamp(lit - d, 0.0f, 1.0f);
               if (f <= 0)
                 continue;
-              // + 360, as the range can take the hue below 0
-              hsv_to_rgb((hue + 360 + (int) (id(vu_color_range).state * d / far)) % 360, saturation, 1.0f, r, g, b);
-              const Color c(r * 255, g * 255, b * 255);
+              Color c;
+              if (use_cover) {
+                c = cover_main.gradient(cover_accent, (uint8_t) (255 * d / far));
+              } else {
+                // + 360, as the range can take the hue below 0
+                hsv_to_rgb((hue + 360 + (int) (id(vu_color_range).state * d / far)) % 360, saturation, 1.0f, r, g, b);
+                c = Color(r * 255, g * 255, b * 255);
+              }
               it[i] = f >= 1.0f ? c : c * (uint8_t) (f * 255);
             }
       - addressable_lambda:
