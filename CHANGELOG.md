@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   by hand.
 - VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
   centre can sit between two LEDs.
+- Last Audio Warning, CPU Load Core 0 and CPU Load Core 1 sensors, to find out from Home Assistant's history what
+  happened when the sound stuttered.
 
 ### Changed
 

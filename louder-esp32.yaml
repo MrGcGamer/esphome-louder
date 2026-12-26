@@ -74,9 +74,27 @@ esp32:
       # from PxPert's Sendspin + A2DP config: one phone at a time
       CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN: "1"
       CONFIG_BT_ACL_CONNECTIONS: "1"
+      # for the CPU Load sensors
+      CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: "y"
 
 logger:
   level: INFO
+  on_message:
+    level: WARN
+    then:
+      # Stutters are rare and the log is seldom open when one happens, so the audio warnings also go to a sensor,
+      # whose history Home Assistant keeps. "DMA underrun" is the DAC running dry, "Lost sync" is Sendspin's audio
+      # coming too late. Bluetooth gaps log nothing.
+      - lambda: |-
+          if (strncmp(tag, "sendspin", 8) != 0 && strncmp(tag, "i2s_audio", 9) != 0)
+            return;
+          static uint32_t count = 0;
+          const char *text = strstr(message, ": ");
+          std::string line = text != nullptr ? text + 2 : message;
+          // the colour reset at the end
+          line = line.substr(0, line.find('\033'));
+          // numbered, or the same warning twice would not be a new state
+          id(audio_warning).publish_state(std::to_string(++count) + ": " + line);
 
 api:
   # otherwise ESPHome reboots after 15 min without a Home Assistant connection, which a speaker used only
@@ -165,6 +183,42 @@ switch:
     entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
+
+text_sensor:
+  - platform: template
+    id: audio_warning
+    name: Last Audio Warning
+    entity_category: diagnostic
+    update_interval: never
+
+sensor:
+  # Core 0 runs Wi-Fi and Bluetooth, core 1 ESPHome's loop with the light effects; the audio tasks run on either.
+  - platform: template
+    name: CPU Load Core 0
+    entity_category: diagnostic
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      static uint32_t last_idle = 0, last_time = 0;
+      const uint32_t idle = ulTaskGetIdleRunTimeCounterForCore(0), now = portGET_RUN_TIME_COUNTER_VALUE();
+      const float load = 100.0f - 100.0f * (idle - last_idle) / (now - last_time);
+      last_idle = idle;
+      last_time = now;
+      return load;
+  - platform: template
+    name: CPU Load Core 1
+    entity_category: diagnostic
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      static uint32_t last_idle = 0, last_time = 0;
+      const uint32_t idle = ulTaskGetIdleRunTimeCounterForCore(1), now = portGET_RUN_TIME_COUNTER_VALUE();
+      const float load = 100.0f - 100.0f * (idle - last_idle) / (now - last_time);
+      last_idle = idle;
+      last_time = now;
+      return load;
 
 speaker:
   - id: !extend i2s_speaker_id
