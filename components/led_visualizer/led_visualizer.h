@@ -3,10 +3,14 @@
 #ifdef USE_ESP32
 
 #include "esphome/components/speaker/speaker.h"
+#include "esphome/core/color.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #ifdef USE_SWITCH
 #include "esphome/components/switch/switch.h"
+#endif
+#ifdef USE_SENDSPIN_COLOR
+#include "esphome/components/sendspin/sendspin_hub.h"
 #endif
 
 #include "visu_math.h"
@@ -59,6 +63,9 @@ class LedVisualizer final : public Component, public speaker::Speaker {
 #ifdef USE_SWITCH
   void set_dac_switch(switch_::Switch *dac_switch) { this->dac_switch_ = dac_switch; }
 #endif
+#ifdef USE_SENDSPIN_COLOR
+  void set_sendspin_hub(sendspin_::SendspinHub *hub) { this->sendspin_hub_ = hub; }
+#endif
 
   /// Mono (L+R)/2 RMS level mapped from [-range_db, 0] dBFS onto [0, 1]. Rises quickly and falls steadily, a
   /// full bar emptying in `release_ms`, down to 0 once playback stops or stalls. Call from the main loop only
@@ -69,6 +76,9 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   /// True on the call that hears a beat: the sound jumping to `threshold` times where it just was, across
   /// BEAT_BANDS bands from 50 Hz to 16 kHz, at most `max_per_minute` times a minute. Call from the main loop only.
   bool beat(float threshold = 1.6f, float max_per_minute = 300);
+  /// The cover art's main and accent colours, as Music Assistant sends them over Sendspin, brightened for LEDs. Both
+  /// are the same if only one of them is colourful. False, leaving them alone, if there is no cover or neither is.
+  bool cover_colors(Color &main, Color &accent) const;
 
  protected:
   struct Frame {
@@ -84,6 +94,11 @@ class LedVisualizer final : public Component, public speaker::Speaker {
 #ifdef USE_SWITCH
   switch_::Switch *dac_switch_{nullptr};
 #endif
+#ifdef USE_SENDSPIN_COLOR
+  sendspin_::SendspinHub *sendspin_hub_{nullptr};
+#endif
+  bool has_cover_colors_{false};
+  Color cover_main_, cover_accent_;
 
   // 2^15 frames is 680 ms at 48 kHz: the output speaker's buffer (500 ms), DMA and `delay` all have to fit
   // behind the write head, or the window ends up ahead of what is audible

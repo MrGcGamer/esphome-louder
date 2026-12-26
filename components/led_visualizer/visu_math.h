@@ -173,6 +173,21 @@ class LevelMeter {
   uint32_t last_ms_{0};
 };
 
+/// Turns a colour taken from an image into one that looks good on LEDs: deeper, and as bright as it goes, because
+/// covers are often dark or washed out. False, leaving it alone, for one too close to black, grey or white to have a
+/// colour of its own.
+inline bool make_vivid(uint8_t *rgb) {
+  const int high = std::max({rgb[0], rgb[1], rgb[2]});
+  const int low = std::min({rgb[0], rgb[1], rgb[2]});
+  if (high < 24 || (high - low) * 4 < high)
+    return false;
+  // taking away half of what the channels share deepens the colour without changing its hue
+  const int shared = low / 2;
+  for (int i = 0; i < 3; i++)
+    rgb[i] = (rgb[i] - shared) * 255 / (high - shared);
+  return true;
+}
+
 /// Where in a ring of `ring` frames the analysis window of `window` frames ends: `delay` frames before what was
 /// last played, kept within what the ring still holds and no further ahead than what was written. `captured` is
 /// how many frames were written since playback started (saturating at the ring's size). False when there isn't

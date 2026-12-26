@@ -205,5 +205,14 @@ int main() {
     }
   }
 
+  {
+    uint8_t brown[3] = {60, 40, 20}, red[3] = {255, 0, 0};
+    assert(make_vivid(brown) && brown[0] == 255 && brown[1] == 153 && brown[2] == 51);
+    assert(make_vivid(red) && red[0] == 255 && red[1] == 0 && red[2] == 0);
+    uint8_t colourless[4][3] = {{0, 0, 0}, {20, 5, 5}, {130, 125, 120}, {255, 255, 255}};
+    for (auto &rgb : colourless)
+      assert(!make_vivid(rgb));
+  }
+
   std::puts("ok");
 }

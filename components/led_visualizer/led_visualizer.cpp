@@ -43,6 +43,26 @@ void LedVisualizer::setup() {
     this->played_.fetch_add(frames, std::memory_order_relaxed);
     this->audio_output_callback_(frames, write_timestamp);
   });
+
+#ifdef USE_SENDSPIN_COLOR
+  if (this->sendspin_hub_ != nullptr) {
+    // also called with an empty palette when there is no cover
+    this->sendspin_hub_->add_color_callback([this](const sendspin::ServerColorStateObject &palette) {
+      auto main = palette.primary, accent = palette.accent;
+      if (main && !math::make_vivid(main->data()))
+        main.reset();
+      if (accent && !math::make_vivid(accent->data()))
+        accent.reset();
+      this->has_cover_colors_ = main || accent;
+      if (!this->has_cover_colors_)
+        return;
+      const auto &m = main ? *main : *accent;
+      const auto &a = accent ? *accent : *main;
+      this->cover_main_ = Color(m[0], m[1], m[2]);
+      this->cover_accent_ = Color(a[0], a[1], a[2]);
+    });
+  }
+#endif
 }
 
 void LedVisualizer::loop() {
@@ -188,6 +208,14 @@ bool LedVisualizer::beat(float threshold, float max_per_minute) {
   math::band_powers(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 50, 16000, bands,
                     BEAT_BANDS);
   return this->beat_.update(bands, millis(), threshold, 60000 / max_per_minute);
+}
+
+bool LedVisualizer::cover_colors(Color &main, Color &accent) const {
+  if (!this->has_cover_colors_)
+    return false;
+  main = this->cover_main_;
+  accent = this->cover_accent_;
+  return true;
 }
 
 void LedVisualizer::bands(float *out, int n, float range_db, float release_ms) {

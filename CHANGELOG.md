@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   empty.
 - VU Meter colours: the light's colour sets the centre of the bar (orange while it is white), and a VU Meter Color
   Range setting how far round the colour wheel the bar runs from there.
+- VU Meter Cover Colors switch: colours the bar from the cover art of what Music Assistant plays, its main colour at
+  the centre and its accent colour at the ends. Without a cover, or with a colourless one, the bar keeps the colours set
+  by hand.
 - VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
   centre can sit between two LEDs.
 
