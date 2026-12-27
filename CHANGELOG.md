@@ -45,6 +45,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 - The light effects take less CPU time: the VU meter works from a short loudness history in internal memory, and the audio
   is only copied to external memory, which is slow, while Spectrum or Beat Color runs. Those two use an FFT of half the
   size.
+- Flash and external memory run at 80 MHz instead of 40. If the speaker says "PSRAM chip not found", its module can't
+  keep up: remove `flash_frequency`.
 
 ### Removed
 

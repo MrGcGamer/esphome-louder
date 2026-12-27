@@ -71,6 +71,8 @@ esp32:
   variant: esp32
   # Sonocotta's value for the WROVER-N8R8; confirm with `esptool.py flash_id` before the first flash
   flash_size: 8MB
+  # PSRAM can only run at 80 MHz if the flash does too; without this, its `speed` below is silently ignored
+  flash_frequency: 80MHz
   cpu_frequency: 240MHz
   framework:
     type: esp-idf
