@@ -39,6 +39,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 - The config fetches `led_visualizer` from this repo on GitHub, so it can be stored on an ESPHome server as a single
   file.
 - VU Meter runs from orange at the centre through purple to blue, instead of green to red.
+- The light effects take less CPU time: audio goes into their buffer in blocks instead of frame by frame, which it did
+  even with the lights off, and the VU meter's level is summed without copying the audio or using doubles. Spectrum and
+  Beat Color use an FFT of half the size.
 
 ### Fixed
 

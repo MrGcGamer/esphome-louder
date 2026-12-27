@@ -5,12 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 namespace esphome::led_visualizer::math {
 
-/// In-place iterative radix-2 FFT. `cos_t`/`sin_t` hold cos/sin(2*pi*k/n) for k < n/2.
-inline void fft(float *re, float *im, int n, const float *cos_t, const float *sin_t) {
+/// In-place iterative radix-2 FFT. `cos_t`/`sin_t` hold cos/sin(2*pi*k/table_n) for k < table_n/2.
+inline void fft(float *re, float *im, int n, const float *cos_t, const float *sin_t, int table_n) {
   for (int i = 1, j = 0; i < n; i++) {
     int bit = n >> 1;
     for (; j & bit; bit >>= 1)
@@ -22,7 +23,7 @@ inline void fft(float *re, float *im, int n, const float *cos_t, const float *si
     }
   }
   for (int len = 2; len <= n; len <<= 1) {
-    const int half = len / 2, step = n / len;
+    const int half = len / 2, step = table_n / len;
     for (int i = 0; i < n; i += len) {
       for (int k = 0; k < half; k++) {
         const float wr = cos_t[k * step], wi = -sin_t[k * step];
@@ -37,6 +38,30 @@ inline void fft(float *re, float *im, int n, const float *cos_t, const float *si
   }
 }
 
+/// FFT of `n` real samples in `re`, leaving bins 0 to n/2 - 1 in `re` and `im`. Takes half the work of fft(): the even
+/// and odd samples go through one FFT of half the size as its real and imaginary parts, and are separated after it.
+/// `im` needs room for n/2 values; the tables are those of an `n`-point fft().
+inline void real_fft(float *re, float *im, int n, const float *cos_t, const float *sin_t) {
+  const int half = n / 2;
+  for (int i = 0; i < half; i++) {
+    im[i] = re[2 * i + 1];
+    re[i] = re[2 * i];
+  }
+  fft(re, im, half, cos_t, sin_t, n);
+  re[0] += im[0];
+  im[0] = 0;
+  for (int k = 1; k <= half / 2; k++) {
+    const int m = half - k;
+    const float even_re = 0.5f * (re[k] + re[m]), even_im = 0.5f * (im[k] - im[m]);
+    const float odd_re = 0.5f * (im[k] + im[m]), odd_im = 0.5f * (re[m] - re[k]);
+    const float tr = odd_re * cos_t[k] + odd_im * sin_t[k], ti = odd_im * cos_t[k] - odd_re * sin_t[k];
+    re[k] = even_re + tr;
+    im[k] = even_im + ti;
+    re[m] = even_re - tr;
+    im[m] = ti - even_im;
+  }
+}
+
 /// Peak level in dBFS of each of `n` log-spaced bands between `low_hz` and `high_hz`, from the FFT of a
 /// Hann-windowed int16 signal; a full-scale sine reads about 0 dB.
 inline void band_db(const float *re, const float *im, int fft_n, uint32_t sample_rate, float low_hz, float high_hz,
@@ -44,8 +69,8 @@ inline void band_db(const float *re, const float *im, int fft_n, uint32_t sample
   const float bin_hz = static_cast<float>(sample_rate) / fft_n;
   // a Hann window halves the amplitude, and a real sine splits it between two mirrored bins
   const float full_scale = 32768.0f * fft_n / 4.0f;
+  float f0 = low_hz;
   for (int b = 0; b < n; b++) {
-    const float f0 = low_hz * std::pow(high_hz / low_hz, static_cast<float>(b) / n);
     const float f1 = low_hz * std::pow(high_hz / low_hz, static_cast<float>(b + 1) / n);
     // the lowest bands are narrower than a bin, so neighbours can end up sharing one
     const int k0 = std::max(1, static_cast<int>(f0 / bin_hz));
@@ -54,6 +79,7 @@ inline void band_db(const float *re, const float *im, int fft_n, uint32_t sample
     for (int k = k0; k < k1; k++)
       peak = std::max(peak, re[k] * re[k] + im[k] * im[k]);
     out[b] = 10.0f * std::log10(peak / (full_scale * full_scale) + 1e-12f);
+    f0 = f1;
   }
 }
 
@@ -77,9 +103,12 @@ inline float band_power(const float *re, const float *im, int fft_n, uint32_t sa
 /// Fills `n` log-spaced bands between `low_hz` and `high_hz` with their band_power().
 inline void band_powers(const float *re, const float *im, int fft_n, uint32_t sample_rate, float low_hz,
                         float high_hz, float *out, int n) {
-  for (int b = 0; b < n; b++)
-    out[b] = band_power(re, im, fft_n, sample_rate, low_hz * std::pow(high_hz / low_hz, static_cast<float>(b) / n),
-                        low_hz * std::pow(high_hz / low_hz, static_cast<float>(b + 1) / n));
+  float f0 = low_hz;
+  for (int b = 0; b < n; b++) {
+    const float f1 = low_hz * std::pow(high_hz / low_hz, static_cast<float>(b + 1) / n);
+    out[b] = band_power(re, im, fft_n, sample_rate, f0, f1);
+    f0 = f1;
+  }
 }
 
 /// Flags a beat when the energy of N bands jumps to `threshold` times where it just was, on geometric average
@@ -204,6 +233,62 @@ inline bool window_end(uint32_t written, uint32_t played, uint32_t captured, uin
     return false;
   *end = written - static_cast<uint32_t>(behind);
   return true;
+}
+
+struct Frame {
+  int16_t left, right;
+};
+
+/// A frame of which only the first bytes have arrived yet.
+struct PartialFrame {
+  uint8_t bytes[sizeof(Frame)];
+  uint8_t length{0};
+};
+
+/// Appends 16-bit audio to a ring of `ring_frames` frames, a mono sample going to both channels, and returns the
+/// write counter after it. `length` may end inside a frame; `partial` carries that part over to the next call.
+inline uint32_t append_frames(Frame *ring, uint32_t ring_frames, uint32_t written, const uint8_t *data, size_t length,
+                              bool stereo, PartialFrame &partial) {
+  const size_t frame_bytes = stereo ? sizeof(Frame) : sizeof(int16_t);
+  while (length > 0) {
+    // runs on the audio task for all that is played, so whole stereo frames go in as one block
+    if (stereo && partial.length == 0 && length >= sizeof(Frame)) {
+      const uint32_t at = written % ring_frames;
+      const uint32_t frames = std::min<size_t>(length / sizeof(Frame), ring_frames - at);
+      std::memcpy(ring + at, data, frames * sizeof(Frame));
+      written += frames;
+      data += frames * sizeof(Frame);
+      length -= frames * sizeof(Frame);
+      continue;
+    }
+    const size_t take = std::min(length, frame_bytes - partial.length);
+    std::memcpy(partial.bytes + partial.length, data, take);
+    partial.length += take;
+    data += take;
+    length -= take;
+    if (partial.length < frame_bytes)
+      break;
+    partial.length = 0;
+    Frame f;
+    std::memcpy(&f, partial.bytes, frame_bytes);
+    if (!stereo)
+      f.right = f.left;
+    ring[written % ring_frames] = f;
+    written++;
+  }
+  return written;
+}
+
+/// Mean square of the mono mix (L+R)/2 of the `n` frames before `end`. Summed in integers: the ESP32 has no hardware
+/// for doubles, and a float would lose the quiet samples of a loud window.
+inline float mean_square(const Frame *ring, uint32_t ring_frames, uint32_t end, uint32_t n) {
+  uint64_t sum = 0;
+  for (uint32_t i = end - n; i != end; i++) {
+    const Frame &f = ring[i % ring_frames];
+    const int32_t both = f.left + f.right;
+    sum += static_cast<int64_t>(both) * both;
+  }
+  return static_cast<float>(sum) / (4.0f * n);
 }
 
 }  // namespace esphome::led_visualizer::math

@@ -6,8 +6,6 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-#include <cstring>
-
 namespace esphome::led_visualizer {
 
 static const char *const TAG = "led_visualizer";
@@ -19,14 +17,12 @@ template<class T> static T *alloc(size_t n) { return RAMAllocator<T>().allocate(
 
 void LedVisualizer::setup() {
   this->ring_ = alloc<Frame>(RING_FRAMES);
-  this->window_frames_ = alloc<Frame>(FFT_SIZE);
   this->re_ = alloc<float>(FFT_SIZE);
-  this->im_ = alloc<float>(FFT_SIZE);
+  this->im_ = alloc<float>(FFT_SIZE / 2);
   this->hann_ = alloc<float>(FFT_SIZE);
   this->cos_t_ = alloc<float>(FFT_SIZE / 2);
   this->sin_t_ = alloc<float>(FFT_SIZE / 2);
-  if (!this->ring_ || !this->window_frames_ || !this->re_ || !this->im_ || !this->hann_ || !this->cos_t_ ||
-      !this->sin_t_) {
+  if (!this->ring_ || !this->re_ || !this->im_ || !this->hann_ || !this->cos_t_ || !this->sin_t_) {
     ESP_LOGE(TAG, "Not enough memory for the analysis buffers");
     this->mark_failed();
     return;
@@ -85,7 +81,7 @@ void LedVisualizer::start() {
   this->written_.store(0, std::memory_order_relaxed);
   this->played_.store(0, std::memory_order_relaxed);
   this->captured_.store(0, std::memory_order_relaxed);
-  this->carry_len_ = 0;
+  this->partial_ = {};
   this->beat_ = {};
   // set_audio_stream_info() is not virtual either, so the format the mixer gave us is handed on here
   this->output_speaker_->set_audio_stream_info(this->audio_stream_info_);
@@ -118,30 +114,9 @@ void LedVisualizer::capture_(const uint8_t *data, size_t length) {
   const auto &info = this->audio_stream_info_;
   if (info.get_bits_per_sample() != 16)
     return;
-  const size_t frame_bytes = info.frames_to_bytes(1);
-  const bool stereo = info.get_channels() > 1;
-  uint32_t w = this->written_.load(std::memory_order_relaxed);
-  const uint32_t first = w;
-  // the output speaker may accept a partial frame, so the remainder is carried into the next call
-  while (length > 0) {
-    const size_t take = std::min(length, frame_bytes - this->carry_len_);
-    std::memcpy(this->carry_ + this->carry_len_, data, take);
-    this->carry_len_ += take;
-    data += take;
-    length -= take;
-    if (this->carry_len_ < frame_bytes)
-      break;
-    this->carry_len_ = 0;
-    Frame f;
-    std::memcpy(&f.left, this->carry_, 2);
-    if (stereo) {
-      std::memcpy(&f.right, this->carry_ + 2, 2);
-    } else {
-      f.right = f.left;
-    }
-    this->ring_[w % RING_FRAMES] = f;
-    w++;
-  }
+  const uint32_t first = this->written_.load(std::memory_order_relaxed);
+  const uint32_t w =
+      math::append_frames(this->ring_, RING_FRAMES, first, data, length, info.get_channels() > 1, this->partial_);
   // before written_, whose release then covers it
   const uint32_t captured = this->captured_.load(std::memory_order_relaxed);
   if (captured < RING_FRAMES)
@@ -149,7 +124,7 @@ void LedVisualizer::capture_(const uint8_t *data, size_t length) {
   this->written_.store(w, std::memory_order_release);
 }
 
-bool LedVisualizer::window_() {
+bool LedVisualizer::window_(uint32_t *end) {
   if (this->ring_ == nullptr || !this->is_running())
     return false;
 #ifdef USE_SWITCH
@@ -169,41 +144,33 @@ bool LedVisualizer::window_() {
     return false;
   const uint32_t written = this->written_.load(std::memory_order_acquire);
   const uint32_t captured = this->captured_.load(std::memory_order_relaxed);
-  uint32_t end;
-  if (!math::window_end(written, played, captured, this->audio_stream_info_.ms_to_frames(this->delay_ms_),
-                        RING_FRAMES, FFT_SIZE, &end))
-    return false;
-  for (uint32_t i = 0; i < FFT_SIZE; i++)
-    this->window_frames_[i] = this->ring_[(end - FFT_SIZE + i) % RING_FRAMES];
-  return true;
+  return math::window_end(written, played, captured, this->audio_stream_info_.ms_to_frames(this->delay_ms_),
+                          RING_FRAMES, FFT_SIZE, end);
 }
 
 float LedVisualizer::level(float range_db, float release_ms) {
   float raw = 0;
-  if (this->window_()) {
-    double sum = 0;
-    for (int i = 0; i < FFT_SIZE; i++) {
-      const float mono = (this->window_frames_[i].left + this->window_frames_[i].right) * 0.5f;
-      sum += mono * mono;
-    }
-    const float rms = sqrtf(sum / FFT_SIZE) / 32768.0f;
+  uint32_t end;
+  if (this->window_(&end)) {
+    const float rms = sqrtf(math::mean_square(this->ring_, RING_FRAMES, end, FFT_SIZE)) / 32768.0f;
     raw = math::to_unit(20.0f * log10f(rms + 1e-9f), range_db);
   }
   return this->level_meter_.update(raw, millis(), release_ms);
 }
 
-void LedVisualizer::spectrum_() {
+void LedVisualizer::spectrum_(uint32_t end) {
   for (int i = 0; i < FFT_SIZE; i++) {
-    this->re_[i] = (this->window_frames_[i].left + this->window_frames_[i].right) * 0.5f * this->hann_[i];
-    this->im_[i] = 0;
+    const Frame &f = this->ring_[(end - FFT_SIZE + i) % RING_FRAMES];
+    this->re_[i] = (f.left + f.right) * 0.5f * this->hann_[i];
   }
-  math::fft(this->re_, this->im_, FFT_SIZE, this->cos_t_, this->sin_t_);
+  math::real_fft(this->re_, this->im_, FFT_SIZE, this->cos_t_, this->sin_t_);
 }
 
 bool LedVisualizer::beat(float threshold, float max_per_minute) {
-  if (!this->window_())
+  uint32_t end;
+  if (!this->window_(&end))
     return false;
-  this->spectrum_();
+  this->spectrum_(end);
   float bands[BEAT_BANDS];
   math::band_powers(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 50, 16000, bands,
                     BEAT_BANDS);
@@ -221,8 +188,9 @@ bool LedVisualizer::cover_colors(Color &main, Color &accent) const {
 void LedVisualizer::bands(float *out, int n, float range_db, float release_ms) {
   n = std::min(n, MAX_BANDS);
   float raw[MAX_BANDS]{};
-  if (this->window_()) {
-    this->spectrum_();
+  uint32_t end;
+  if (this->window_(&end)) {
+    this->spectrum_(end);
     math::band_db(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 50, 16000, raw, n);
     for (int b = 0; b < n; b++)
       raw[b] = math::to_unit(raw[b], range_db);

@@ -16,13 +16,26 @@ int main() {
     sin_t[k] = std::sin(2 * M_PI * k / N);
   }
 
+  // every bin of noise must match the full-size complex FFT
+  {
+    std::mt19937 noise(2);
+    std::uniform_real_distribution<float> sample(-32768, 32767);
+    float full_re[N], full_im[N]{};
+    for (int i = 0; i < N; i++)
+      re[i] = full_re[i] = sample(noise);
+    fft(full_re, full_im, N, cos_t, sin_t, N);
+    real_fft(re, im, N, cos_t, sin_t);
+    for (int k = 0; k < N / 2; k++)
+      assert(std::hypot(re[k] - full_re[k], im[k] - full_im[k]) < 3);  // the bins are around 600,000
+  }
+
   // full-scale 1 kHz sine through a Hann window
   for (int i = 0; i < N; i++) {
     const float hann = 0.5f - 0.5f * std::cos(2 * M_PI * i / (N - 1));
     re[i] = 32767.0f * std::sin(2 * M_PI * 1000.0 * i / RATE) * hann;
     im[i] = 0;
   }
-  fft(re, im, N, cos_t, sin_t);
+  real_fft(re, im, N, cos_t, sin_t);
   band_db(re, im, N, RATE, 50, 16000, db, BANDS);
 
   const int peak = std::max_element(db, db + BANDS) - db;
@@ -40,7 +53,7 @@ int main() {
     re[i] = 32767.0f * std::sin(2 * M_PI * 86.0 * i / RATE) * hann;
     im[i] = 0;
   }
-  fft(re, im, N, cos_t, sin_t);
+  real_fft(re, im, N, cos_t, sin_t);
   const float bass = band_power(re, im, N, RATE, 40, 150);
   std::printf("86 Hz full-scale sine: bass power %.2f\n", bass);
   assert(bass > 1 && bass < 2);
@@ -190,7 +203,7 @@ int main() {
         re[i] = (*pcm)[end - N + i] / peak * 0.7f * 32767 * (0.5f - 0.5f * std::cos(2 * M_PI * i / (N - 1)));
         im[i] = 0;
       }
-      fft(re, im, N, cos_t, sin_t);
+      real_fft(re, im, N, cos_t, sin_t);
       float powers[8];
       band_powers(re, im, N, AUDIO_RATE, 50, 16000, powers, 8);
       count += detector.update(powers, end * 1000 / AUDIO_RATE, 1.6f);
@@ -213,6 +226,51 @@ int main() {
     for (auto &rgb : colourless)
       assert(!make_vivid(rgb));
   }
+
+  // audio cut at any byte must fill the ring as if it came whole, across the ring's end and the counter's wrap
+  for (const bool stereo : {true, false}) {
+    constexpr uint32_t RING = 256;
+    const size_t frame_bytes = stereo ? 4 : 2;
+    std::vector<uint8_t> audio(frame_bytes * 5000);
+    for (auto &byte : audio)
+      byte = rng();
+    Frame ring[RING];
+    PartialFrame partial;
+    const uint32_t start = -1000u;
+    uint32_t w = start;
+    for (size_t at = 0; at < audio.size();) {
+      const size_t length = std::min<size_t>(rng() % 1500, audio.size() - at);
+      w = append_frames(ring, RING, w, audio.data() + at, length, stereo, partial);
+      at += length;
+      assert(w - start == at / frame_bytes && partial.length == at % frame_bytes);
+      for (uint32_t i = w - std::min<uint32_t>(w - start, RING); i != w; i++) {
+        int16_t expected[2];
+        std::memcpy(expected, audio.data() + (i - start) * frame_bytes, frame_bytes);
+        assert(ring[i % RING].left == expected[0] && ring[i % RING].right == expected[stereo ? 1 : 0]);
+      }
+    }
+  }
+
+  // the level against the same sum in doubles, from near silence to full scale, and at the extremes
+  for (const int amplitude : {1, 30, 1000, 32767}) {
+    constexpr uint32_t RING = 2048;
+    std::vector<Frame> ring(RING);
+    std::uniform_int_distribution<int> sample(-amplitude, amplitude);
+    for (auto &f : ring)
+      f = {static_cast<int16_t>(sample(rng)), static_cast<int16_t>(sample(rng))};
+    for (const uint32_t end : {1500u, 300u, 0u}) {
+      double sum = 0;
+      for (uint32_t i = 0; i < N; i++) {
+        const Frame &f = ring[(end - N + i) % RING];
+        const double mono = (f.left + f.right) * 0.5;
+        sum += mono * mono;
+      }
+      assert(std::abs(mean_square(ring.data(), RING, end, N) / (sum / N) - 1) < 1e-6);
+    }
+  }
+  const std::vector<Frame> loudest(N, Frame{-32768, -32768}), silent(N, Frame{0, 0});
+  assert(mean_square(loudest.data(), N, 0, N) == 32768.0f * 32768.0f);
+  assert(mean_square(silent.data(), N, 0, N) == 0);
 
   std::puts("ok");
 }
