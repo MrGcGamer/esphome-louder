@@ -12,6 +12,8 @@ static const char *const TAG = "led_visualizer";
 
 // played_ advances in DMA-sized steps of 10-15 ms, so this long without one means nothing is reaching the DAC
 static constexpr uint32_t STALL_MS = 100;
+// how long the ring is still filled after an effect last read it
+static constexpr uint32_t RING_WANTED_MS = 1000;
 
 template<class T> static T *alloc(size_t n) { return RAMAllocator<T>().allocate(n); }
 
@@ -80,6 +82,7 @@ void LedVisualizer::dump_config() {
 void LedVisualizer::start() {
   this->written_.store(0, std::memory_order_relaxed);
   this->played_.store(0, std::memory_order_relaxed);
+  this->metered_.store(0, std::memory_order_relaxed);
   this->captured_.store(0, std::memory_order_relaxed);
   this->partial_ = {};
   this->beat_ = {};
@@ -114,17 +117,31 @@ void LedVisualizer::capture_(const uint8_t *data, size_t length) {
   const auto &info = this->audio_stream_info_;
   if (info.get_bits_per_sample() != 16)
     return;
+  const bool fill_ring = millis() - this->ring_wanted_ms_.load(std::memory_order_relaxed) < RING_WANTED_MS;
   const uint32_t first = this->written_.load(std::memory_order_relaxed);
-  const uint32_t w =
-      math::append_frames(this->ring_, RING_FRAMES, first, data, length, info.get_channels() > 1, this->partial_);
-  // before written_, whose release then covers it
-  const uint32_t captured = this->captured_.load(std::memory_order_relaxed);
-  if (captured < RING_FRAMES)
-    this->captured_.store(std::min<uint32_t>(captured + (w - first), RING_FRAMES), std::memory_order_relaxed);
+  uint32_t w = first;
+  math::for_each_run(data, length, info.get_channels() > 1, this->partial_, [&](const Frame *frames, uint32_t n) {
+    this->loudness_.add(w, frames, n);
+    if (fill_ring)
+      math::copy_to_ring(this->ring_, RING_FRAMES, w, frames, n);
+    w += n;
+  });
+  // before written_, whose release then covers them
+  const auto count = [&](std::atomic<uint32_t> &counter) {
+    const uint32_t frames = counter.load(std::memory_order_relaxed);
+    if (frames < RING_FRAMES)
+      counter.store(std::min<uint32_t>(frames + (w - first), RING_FRAMES), std::memory_order_relaxed);
+  };
+  count(this->metered_);
+  if (fill_ring) {
+    count(this->captured_);
+  } else {
+    this->captured_.store(0, std::memory_order_relaxed);
+  }
   this->written_.store(w, std::memory_order_release);
 }
 
-bool LedVisualizer::window_(uint32_t *end) {
+bool LedVisualizer::window_(uint32_t available, uint32_t frames, uint32_t *end) {
   if (this->ring_ == nullptr || !this->is_running())
     return false;
 #ifdef USE_SWITCH
@@ -143,16 +160,21 @@ bool LedVisualizer::window_(uint32_t *end) {
   if (now - this->played_moved_ms_ > STALL_MS)
     return false;
   const uint32_t written = this->written_.load(std::memory_order_acquire);
-  const uint32_t captured = this->captured_.load(std::memory_order_relaxed);
-  return math::window_end(written, played, captured, this->audio_stream_info_.ms_to_frames(this->delay_ms_),
-                          RING_FRAMES, FFT_SIZE, end);
+  return math::window_end(written, played, available, this->audio_stream_info_.ms_to_frames(this->delay_ms_),
+                          RING_FRAMES, frames, end);
+}
+
+bool LedVisualizer::ring_window_(uint32_t *end) {
+  this->ring_wanted_ms_.store(millis(), std::memory_order_relaxed);
+  return this->window_(this->captured_.load(std::memory_order_relaxed), FFT_SIZE, end);
 }
 
 float LedVisualizer::level(float range_db, float release_ms) {
   float raw = 0;
   uint32_t end;
-  if (this->window_(&end)) {
-    const float rms = sqrtf(math::mean_square(this->ring_, RING_FRAMES, end, FFT_SIZE)) / 32768.0f;
+  // one block more than is summed, as the newest may not be complete at `end`
+  if (this->window_(this->metered_.load(std::memory_order_relaxed), FFT_SIZE + BLOCK_FRAMES, &end)) {
+    const float rms = sqrtf(this->loudness_.mean_square(end, FFT_SIZE / BLOCK_FRAMES)) / 32768.0f;
     raw = math::to_unit(20.0f * log10f(rms + 1e-9f), range_db);
   }
   return this->level_meter_.update(raw, millis(), release_ms);
@@ -168,7 +190,7 @@ void LedVisualizer::spectrum_(uint32_t end) {
 
 bool LedVisualizer::beat(float threshold, float max_per_minute) {
   uint32_t end;
-  if (!this->window_(&end))
+  if (!this->ring_window_(&end))
     return false;
   this->spectrum_(end);
   float bands[BEAT_BANDS];
@@ -189,7 +211,7 @@ void LedVisualizer::bands(float *out, int n, float range_db, float release_ms) {
   n = std::min(n, MAX_BANDS);
   float raw[MAX_BANDS]{};
   uint32_t end;
-  if (this->window_(&end)) {
+  if (this->ring_window_(&end)) {
     this->spectrum_(end);
     math::band_db(this->re_, this->im_, FFT_SIZE, this->audio_stream_info_.get_sample_rate(), 50, 16000, raw, n);
     for (int b = 0; b < n; b++)

@@ -84,8 +84,11 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   using Frame = math::Frame;
 
   void capture_(const uint8_t *data, size_t length);
-  /// Finds the FFT_SIZE frames that are being heard, which end before `end` in the ring. False if nothing is.
-  bool window_(uint32_t *end);
+  /// Finds the write counter `end` that the sound being heard has got to. False if nothing is heard, or if fewer than
+  /// `frames` before it are among the last `available` ones written.
+  bool window_(uint32_t available, uint32_t frames, uint32_t *end);
+  /// Like window_(), for the FFT_SIZE frames before `end` in the ring, which it keeps being filled.
+  bool ring_window_(uint32_t *end);
   /// FFT of the mono mix of the window ending at `end` into re_/im_.
   void spectrum_(uint32_t end);
 
@@ -107,8 +110,13 @@ class LedVisualizer final : public Component, public speaker::Speaker {
   // buffer's length, so the two only overlap if the main loop stalls; the cost then is one garbled frame.
   std::atomic<uint32_t> written_{0};
   std::atomic<uint32_t> played_{0};
-  // frames written since start(), saturating at RING_FRAMES: unlike written_, it never wraps
+  // Frames written since start(), saturating at RING_FRAMES: unlike written_, they never wrap. captured_ counts those
+  // in the ring, which is only filled while an effect that needs it runs, as external memory is slow.
+  std::atomic<uint32_t> metered_{0};
   std::atomic<uint32_t> captured_{0};
+  std::atomic<uint32_t> ring_wanted_ms_{0};
+  static constexpr uint32_t BLOCK_FRAMES = 128;
+  math::LoudnessHistory<BLOCK_FRAMES, RING_FRAMES / BLOCK_FRAMES> loudness_;
   // main loop only: when played_ last moved, to tell a pause or an idle source from playback
   uint32_t seen_played_{0};
   uint32_t played_moved_ms_{0};

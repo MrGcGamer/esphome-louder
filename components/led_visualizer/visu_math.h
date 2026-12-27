@@ -245,18 +245,17 @@ struct PartialFrame {
   uint8_t length{0};
 };
 
-/// Appends 16-bit audio to a ring of `ring_frames` frames, a mono sample going to both channels, and returns the
-/// write counter after it. `length` may end inside a frame; `partial` carries that part over to the next call.
-inline uint32_t append_frames(Frame *ring, uint32_t ring_frames, uint32_t written, const uint8_t *data, size_t length,
-                              bool stereo, PartialFrame &partial) {
+/// Hands 16-bit audio to `sink(const Frame *, uint32_t count)` in runs of whole frames, a mono sample going to both
+/// channels. `length` may end inside a frame; `partial` carries that part over to the next call.
+template<class Sink>
+void for_each_run(const uint8_t *data, size_t length, bool stereo, PartialFrame &partial, Sink &&sink) {
   const size_t frame_bytes = stereo ? sizeof(Frame) : sizeof(int16_t);
   while (length > 0) {
-    // runs on the audio task for all that is played, so whole stereo frames go in as one block
-    if (stereo && partial.length == 0 && length >= sizeof(Frame)) {
-      const uint32_t at = written % ring_frames;
-      const uint32_t frames = std::min<size_t>(length / sizeof(Frame), ring_frames - at);
-      std::memcpy(ring + at, data, frames * sizeof(Frame));
-      written += frames;
+    // this runs on the audio task for all that is played, so whole stereo frames are not taken one by one
+    if (stereo && partial.length == 0 && length >= sizeof(Frame) &&
+        reinterpret_cast<uintptr_t>(data) % alignof(Frame) == 0) {
+      const uint32_t frames = length / sizeof(Frame);
+      sink(reinterpret_cast<const Frame *>(data), frames);
       data += frames * sizeof(Frame);
       length -= frames * sizeof(Frame);
       continue;
@@ -273,22 +272,60 @@ inline uint32_t append_frames(Frame *ring, uint32_t ring_frames, uint32_t writte
     std::memcpy(&f, partial.bytes, frame_bytes);
     if (!stereo)
       f.right = f.left;
-    ring[written % ring_frames] = f;
-    written++;
+    sink(&f, 1);
   }
-  return written;
 }
 
-/// Mean square of the mono mix (L+R)/2 of the `n` frames before `end`. Summed in integers: the ESP32 has no hardware
-/// for doubles, and a float would lose the quiet samples of a loud window.
-inline float mean_square(const Frame *ring, uint32_t ring_frames, uint32_t end, uint32_t n) {
-  uint64_t sum = 0;
-  for (uint32_t i = end - n; i != end; i++) {
-    const Frame &f = ring[i % ring_frames];
-    const int32_t both = f.left + f.right;
-    sum += static_cast<int64_t>(both) * both;
+/// Copies `n` frames into a ring of `ring_frames`, starting at the write counter `at`.
+inline void copy_to_ring(Frame *ring, uint32_t ring_frames, uint32_t at, const Frame *frames, uint32_t n) {
+  while (n > 0) {
+    const uint32_t offset = at % ring_frames;
+    const uint32_t run = std::min(n, ring_frames - offset);
+    std::memcpy(ring + offset, frames, run * sizeof(Frame));
+    at += run;
+    frames += run;
+    n -= run;
   }
-  return static_cast<float>(sum) / (4.0f * n);
 }
+
+/// The loudness of the last BLOCK * COUNT frames, kept as one sum per BLOCK frames. That is small enough for internal
+/// memory, while reading the audio back from external memory for every light update took over a tenth of a core.
+template<uint32_t BLOCK, uint32_t COUNT> class LoudnessHistory {
+ public:
+  /// Takes the `n` frames from write counter `at` on. Counters have to follow on from each other, or start at a multiple
+  /// of BLOCK.
+  void add(uint32_t at, const Frame *frames, uint32_t n) {
+    while (n > 0) {
+      const uint32_t offset = at % BLOCK;
+      if (offset == 0)
+        this->sum_ = 0;
+      const uint32_t run = std::min(n, BLOCK - offset);
+      for (const Frame *last = frames + run; frames != last; frames++) {
+        const int32_t both = frames->left + frames->right;
+        this->sum_ += static_cast<int64_t>(both) * both;
+      }
+      at += run;
+      n -= run;
+      if (offset + run == BLOCK)
+        this->blocks_[(at / BLOCK - 1) % COUNT] = this->sum_ >> SHIFT;
+    }
+  }
+
+  /// Mean square of the mono mix (L+R)/2 over the last `blocks` blocks that were complete at write counter `end`.
+  float mean_square(uint32_t end, uint32_t blocks) const {
+    uint64_t sum = 0;
+    for (uint32_t i = 1; i <= blocks; i++)
+      sum += this->blocks_[(end / BLOCK - i) % COUNT];
+    return static_cast<float>(sum) * ((1 << SHIFT) / (4.0f * BLOCK * blocks));
+  }
+
+ protected:
+  // a full-scale block sums to BLOCK * 2^32; what this drops is far below what the meter shows
+  static constexpr int SHIFT = 8;
+  static_assert(BLOCK < (1 << SHIFT) && (BLOCK & (BLOCK - 1)) == 0 && (COUNT & (COUNT - 1)) == 0);
+
+  uint64_t sum_{0};
+  uint32_t blocks_[COUNT]{};
+};
 
 }  // namespace esphome::led_visualizer::math

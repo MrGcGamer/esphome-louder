@@ -227,50 +227,64 @@ int main() {
       assert(!make_vivid(rgb));
   }
 
-  // audio cut at any byte must fill the ring as if it came whole, across the ring's end and the counter's wrap
-  for (const bool stereo : {true, false}) {
-    constexpr uint32_t RING = 256;
+  // audio cut at any byte must fill the ring as if it came whole, across the ring's end and the counter's wrap, and give
+  // the same loudness as the frames themselves
+  for (const auto &[stereo, shift] : {std::pair{true, 0}, {true, 1}, {false, 0}, {false, 1}}) {
+    constexpr uint32_t RING = 2048, BLOCK = 128;
     const size_t frame_bytes = stereo ? 4 : 2;
-    std::vector<uint8_t> audio(frame_bytes * 5000);
-    for (auto &byte : audio)
+    std::vector<uint8_t> bytes(shift + frame_bytes * 20000);
+    for (auto &byte : bytes)
       byte = rng();
-    Frame ring[RING];
+    // at an odd address, samples can't be read in place
+    const uint8_t *audio = bytes.data() + shift;
+    const size_t size = bytes.size() - shift;
+    std::vector<Frame> ring(RING);
+    LoudnessHistory<BLOCK, RING / BLOCK> loudness;
     PartialFrame partial;
-    const uint32_t start = -1000u;
+    const uint32_t start = -10u * BLOCK;
     uint32_t w = start;
-    for (size_t at = 0; at < audio.size();) {
-      const size_t length = std::min<size_t>(rng() % 1500, audio.size() - at);
-      w = append_frames(ring, RING, w, audio.data() + at, length, stereo, partial);
+    for (size_t at = 0; at < size;) {
+      const size_t length = std::min<size_t>(rng() % 9000, size - at);
+      for_each_run(audio + at, length, stereo, partial, [&](const Frame *frames, uint32_t n) {
+        loudness.add(w, frames, n);
+        copy_to_ring(ring.data(), RING, w, frames, n);
+        w += n;
+      });
       at += length;
       assert(w - start == at / frame_bytes && partial.length == at % frame_bytes);
       for (uint32_t i = w - std::min<uint32_t>(w - start, RING); i != w; i++) {
         int16_t expected[2];
-        std::memcpy(expected, audio.data() + (i - start) * frame_bytes, frame_bytes);
+        std::memcpy(expected, audio + (i - start) * frame_bytes, frame_bytes);
         assert(ring[i % RING].left == expected[0] && ring[i % RING].right == expected[stereo ? 1 : 0]);
       }
+      if (w - start < N + BLOCK)
+        continue;
+      const uint32_t end = w - w % BLOCK;
+      double sum = 0;
+      for (uint32_t i = end - N; i != end; i++) {
+        const double mono = (ring[i % RING].left + ring[i % RING].right) * 0.5;
+        sum += mono * mono;
+      }
+      assert(std::abs(loudness.mean_square(w, N / BLOCK) / (sum / N) - 1) < 1e-5);
     }
   }
 
-  // the level against the same sum in doubles, from near silence to full scale, and at the extremes
-  for (const int amplitude : {1, 30, 1000, 32767}) {
-    constexpr uint32_t RING = 2048;
-    std::vector<Frame> ring(RING);
-    std::uniform_int_distribution<int> sample(-amplitude, amplitude);
-    for (auto &f : ring)
-      f = {static_cast<int16_t>(sample(rng)), static_cast<int16_t>(sample(rng))};
-    for (const uint32_t end : {1500u, 300u, 0u}) {
-      double sum = 0;
-      for (uint32_t i = 0; i < N; i++) {
-        const Frame &f = ring[(end - N + i) % RING];
-        const double mono = (f.left + f.right) * 0.5;
-        sum += mono * mono;
-      }
-      assert(std::abs(mean_square(ring.data(), RING, end, N) / (sum / N) - 1) < 1e-6);
-    }
+  // from the quietest the meter can show (-60 dB) to full scale, and at the extremes
+  for (const int amplitude : {33, 1000, 32767}) {
+    std::vector<Frame> sine(N);
+    for (int i = 0; i < N; i++)
+      sine[i].left = sine[i].right = std::lround(amplitude * std::sin(2 * M_PI * i / 64));
+    LoudnessHistory<128, 16> loudness;
+    loudness.add(0, sine.data(), N);
+    const float error_db = 10 * std::log10(loudness.mean_square(N, 8) / (amplitude * amplitude / 2.0f));
+    assert(std::abs(error_db) < 0.1f);
   }
+  LoudnessHistory<128, 16> loudness;
   const std::vector<Frame> loudest(N, Frame{-32768, -32768}), silent(N, Frame{0, 0});
-  assert(mean_square(loudest.data(), N, 0, N) == 32768.0f * 32768.0f);
-  assert(mean_square(silent.data(), N, 0, N) == 0);
+  loudness.add(0, loudest.data(), N);
+  assert(loudness.mean_square(N, 8) == 32768.0f * 32768.0f);
+  loudness.add(N, silent.data(), N);
+  assert(loudness.mean_square(2 * N, 8) == 0);
 
   std::puts("ok");
 }
