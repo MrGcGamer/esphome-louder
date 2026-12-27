@@ -157,7 +157,7 @@ external_components:
     components: [a2dp_sink]
   # this repo's own components, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@3bd40daa1d377c7ab2c15995063b1e4828b6d9bb
+  - source: github://MrGcGamer/esphome-louder@68351bf2ce0808068b8ed3bb811b9af358669fa5
     components: [led_visualizer, spi_clockless_led_strip]
 
 a2dp_sink:
