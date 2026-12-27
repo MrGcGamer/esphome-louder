@@ -25,7 +25,6 @@ substitutions:
   # Sendspin's package would otherwise repaint the strip for announcements, fighting the effects
   media_player_led_control: "false"
 
-  ir_rx_pin: GPIO39
   power_adc_pin: GPIO36
 
   media_source_buffer_size: 100000
@@ -42,15 +41,30 @@ esphome:
   platformio_options:
     board_build.flash_mode: dio
   on_boot:
-    # Ahead of the strip's setup (HARDWARE, 800), which sizes its buffers from num_leds, and of the LED Count
-    # entity's own restore, so its saved value is read straight from flash.
-    priority: 1000
-    then:
-      - lambda: |-
-          float n;
-          if (id(led_count).make_entity_preference<float>().load(&n) && n >= 1)
-            static_cast<spi_clockless_led_strip::SPIClocklessLEDStrip *>(id(rgb_front_led).get_output())
-                ->set_num_leds(n);
+    - # Ahead of the strip's setup (HARDWARE, 800), which sizes its buffers from num_leds, and of the LED Count
+      # entity's own restore, so its saved value is read straight from flash.
+      priority: 1000
+      then:
+        - lambda: |-
+            float n;
+            if (id(led_count).make_entity_preference<float>().load(&n) && n >= 1)
+              static_cast<spi_clockless_led_strip::SPIClocklessLEDStrip *>(id(rgb_front_led).get_output())
+                  ->set_num_leds(n);
+        # Bluetooth Low Energy's 5 KB of internal memory, which only the classic Bluetooth used here leaves idle. Has to
+        # come before Bluetooth starts.
+        - lambda: esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
+        # Music Assistant sends this state on connecting, and it is cleared when the connection drops
+        - lambda: |-
+            id(sendspin_hub).add_controller_state_callback(
+                [](const sendspin::ServerStateControllerObject &) { id(ma_connected) = true; });
+            id(sendspin_hub).add_controller_state_clear_callback([]() { id(ma_connected) = false; });
+    # Sonocotta's startup step, which this list replaces: the amplifier ignores equalizer and mixer settings until it has
+    # been sent sound, so it gets a silent one.
+    - priority: 220
+      then:
+        - media_player.play_media:
+            id: external_media_player
+            media_url: audio-file://startup_sync_sound
 
 esp32:
   id: esp32_id
@@ -110,6 +124,8 @@ ota:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+  # otherwise it reboots after 15 min without Wi-Fi, in the middle of playing over Bluetooth
+  reboot_timeout: 0s
 
 web_server:
   port: 80
@@ -132,7 +148,6 @@ packages:
       - firmware/esphome/packages/sendspin-addon-dac-enable.yaml
       - firmware/esphome/packages/sendspin-addon-tas58xx.yaml
       - firmware/esphome/packages/sendspin-addon-esp32.yaml
-      - firmware/esphome/packages/ir-receiver.yaml
       - firmware/esphome/packages/monitoring.yaml
       - firmware/esphome/packages/monitoring-wifi.yaml
 
@@ -142,12 +157,19 @@ external_components:
     components: [a2dp_sink]
   # this repo's own components, fetched so the file works on its own on an ESPHome server; bump the ref after
   # changing it
-  - source: github://MrGcGamer/esphome-louder@da791ee8b186214358b76b8d8ff06929adaa405f
+  - source: github://MrGcGamer/esphome-louder@3bd40daa1d377c7ab2c15995063b1e4828b6d9bb
     components: [led_visualizer, spi_clockless_led_strip]
 
 a2dp_sink:
   id: bt_hub
   name: ${friendly_name}
+
+audio:
+  codecs:
+    flac:
+      # Sonocotta keeps FLAC's buffers in internal memory, which decodes about twice as fast. But stereo music takes
+      # 55 KB there (4608-sample blocks), which left Wi-Fi under 1 KB at times, and the sound broke up.
+      buffer_memory: psram
 
 media_source:
   - platform: a2dp_sink
@@ -157,6 +179,7 @@ media_source:
   # pipeline taking only ~60% of real time on this chip. Most of Music Assistant's sources are 44.1 kHz too.
   - id: !extend sendspin_source
     sample_rate: ${audio_sample_rate}
+    decode_memory: psram
 
 media_player:
   - id: !extend external_media_player
@@ -173,8 +196,15 @@ switch:
     id: bluetooth_switch
     type: bluetooth
     a2dp_sink_id: bt_hub
-    name: Bluetooth
-    restore_mode: RESTORE_DEFAULT_ON
+    # only starts Bluetooth at boot; the interval below decides when it goes off
+    internal: true
+    restore_mode: ALWAYS_ON
+  - platform: template
+    id: bt_keep_on
+    name: Keep Bluetooth On
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
   # colours the VU Meter from the cover art when Music Assistant sends one; otherwise, and when off, the light's
   # colour and VU Meter Color Range apply
   - platform: template
@@ -184,12 +214,93 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
 
+globals:
+  - id: ma_connected
+    type: bool
+  - id: bt_running
+    type: bool
+    initial_value: "true"
+
+# Bluetooth is for when there is no Wi-Fi: on from boot, and off once Music Assistant has been connected for a while,
+# which gives its memory and radio time to the music. Only a reboot can bring it back, so that is what happens when the
+# connection stays away.
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          static bool was_online = false;
+          static uint32_t changed = 0;
+          const bool online = network::is_connected() && id(ma_connected);
+          if (online != was_online) {
+            was_online = online;
+            changed = millis();
+          }
+          const uint32_t steady = millis() - changed;
+          if (id(bt_running)) {
+            if (!online || steady < 30000 || id(bt_keep_on).state ||
+                id(bluetooth_source).get_state() == media_source::MediaSourceState::PLAYING)
+              return;
+            // in a task of its own, as it takes seconds
+            const auto stop = [](void *) {
+              auto *sink = id(bt_hub).a2dp_sink();
+              if (sink->is_connected()) {
+                sink->disconnect();
+                for (int i = 0; i < 50 && sink->is_connected(); i++)
+                  vTaskDelay(pdMS_TO_TICKS(100));
+              }
+              // end() makes the speaker forget the phone it reconnects to at boot, unless there is none to forget
+              memset(*sink->get_last_peer_address(), 0, sizeof(esp_bd_addr_t));
+              sink->end(true);
+              vTaskDelete(nullptr);
+            };
+            if (xTaskCreate(stop, "bt_stop", 4096, nullptr, 1, nullptr) == pdPASS)
+              id(bt_running) = false;
+          } else if (((!online && steady >= 120000) || id(bt_keep_on).state) &&
+                     id(external_media_player).state != media_player::MEDIA_PLAYER_STATE_PLAYING &&
+                     id(external_media_player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+            App.safe_reboot();
+          }
+
+binary_sensor:
+  - platform: template
+    name: Bluetooth
+    entity_category: diagnostic
+    lambda: return id(bt_running);
+
 text_sensor:
   - platform: template
     id: audio_warning
     name: Last Audio Warning
     entity_category: diagnostic
     update_interval: never
+  # Percent of one core over the last minute, busiest first.
+  - platform: template
+    name: Busiest Tasks
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      static std::map<UBaseType_t, uint32_t> last;
+      static uint32_t last_time = 0;
+      // spare slots, as tasks can start before the list is read, and it stays empty if they don't fit
+      std::vector<TaskStatus_t> tasks(uxTaskGetNumberOfTasks() + 4);
+      uint32_t now = 0;
+      tasks.resize(uxTaskGetSystemState(tasks.data(), tasks.size(), &now));
+      std::map<UBaseType_t, uint32_t> current;
+      std::vector<std::pair<uint32_t, const char *>> used;
+      for (const auto &task : tasks) {
+        current[task.xTaskNumber] = task.ulRunTimeCounter;
+        const auto before = last.find(task.xTaskNumber);
+        if (before != last.end() && strncmp(task.pcTaskName, "IDLE", 4) != 0)
+          used.emplace_back(task.ulRunTimeCounter - before->second, task.pcTaskName);
+      }
+      const uint32_t elapsed = now - last_time;
+      last = std::move(current);
+      last_time = now;
+      std::sort(used.rbegin(), used.rend());
+      std::string out;
+      for (size_t i = 0; i < used.size() && i < 10; i++)
+        out += str_sprintf("%s%s %.1f", i ? ", " : "", used[i].second, 100.0f * used[i].first / elapsed);
+      return out;
 
 sensor:
   # Core 0 runs Wi-Fi and Bluetooth, core 1 ESPHome's loop with the light effects; the audio tasks run on either.

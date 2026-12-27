@@ -27,8 +27,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   by hand.
 - VU Meter Offset setting: moves the meter's centre round a strip laid in a loop, in half-LED steps so the
   centre can sit between two LEDs.
-- Last Audio Warning, CPU Load Core 0 and CPU Load Core 1 sensors, to find out from Home Assistant's history what
-  happened when the sound stuttered.
+- Last Audio Warning, CPU Load Core 0, CPU Load Core 1 and Busiest Tasks sensors, to find out from Home Assistant's
+  history what happened when the sound stuttered.
+- Bluetooth turns itself off once Music Assistant has been connected for 30 s, unless it is playing, which frees its
+  memory. After two minutes without Music Assistant or Wi-Fi, the speaker restarts with Bluetooth on. A Keep Bluetooth On
+  switch turns this off, and a Bluetooth sensor shows whether it is on.
 
 ### Changed
 
@@ -43,8 +46,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   even with the lights off, and the VU meter's level is summed without copying the audio or using doubles. Spectrum and
   Beat Color use an FFT of half the size.
 
+### Removed
+
+- Infrared receiver, which nothing used, to free internal memory.
+- Bluetooth switch: Bluetooth now looks after itself.
+
 ### Fixed
 
+- The amplifier's equalizer and mono mix are set at startup again: it ignores them until it has been sent sound, and the
+  silent one meant for that was never played.
+- The device no longer reboots every 15 minutes without Wi-Fi, which cut off Bluetooth.
+- Music from Music Assistant breaking up, for up to 20 s: decoding FLAC took nearly all the internal memory. Its buffers
+  are now in external memory.
 - VU Meter flickered: it snapped to every peak and then collapsed, losing most of its length in a fifth of a
   second, the LED at its tip blinked, and it fell faster or slower as frames were skipped. It now falls at a
   steady rate in time, and the tip LED dims instead of blinking.
