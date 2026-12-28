@@ -19,8 +19,9 @@ substitutions:
   tas58xx_dac_mode: PBTL
   tas58xx_mixer_mode: MONO
 
-  # 8 to 16 digits, asked for when a new phone pairs. In quotes in secrets.yaml, or a leading 0 gets lost.
-  bluetooth_pin: !secret bluetooth_pin
+  # 8 to 16 digits, asked for when a new phone pairs. Set it in each speaker's own config, so that they don't share one;
+  # it doesn't build without. In quotes, also in secrets.yaml, or a leading 0 gets lost.
+  bluetooth_pin: ""
 
   rgb_led_pin: GPIO12
   # only the default: the LED Count entity overrides it
@@ -86,12 +87,13 @@ esphome:
             then:
               - lambda: |-
                   id(pairing_open) = true;
-                  static const char PIN[] = "${bluetooth_pin}";
-                  static_assert(sizeof(PIN) - 1 >= 8 && sizeof(PIN) - 1 <= ESP_BT_PIN_CODE_LEN,
-                                "bluetooth_pin has to have 8 to 16 digits");
+                  static constexpr std::string_view PIN = "${bluetooth_pin}";
+                  static_assert(PIN.size() >= 8 && PIN.size() <= ESP_BT_PIN_CODE_LEN &&
+                                    PIN.find_first_not_of("0123456789") == PIN.npos,
+                                "Set the substitution bluetooth_pin in this speaker's own config, to 8 to 16 digits");
                   esp_bt_pin_code_t pin{};
-                  memcpy(pin, PIN, sizeof(PIN) - 1);
-                  esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, sizeof(PIN) - 1, pin);
+                  memcpy(pin, PIN.data(), PIN.size());
+                  esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, PIN.size(), pin);
                   id(bt_hub).a2dp_sink()->set_discoverability(ESP_BT_GENERAL_DISCOVERABLE);
               - delay: 120s
         - lambda: |-
