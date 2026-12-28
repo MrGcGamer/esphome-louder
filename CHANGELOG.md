@@ -55,6 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ### Fixed
 
+- Over Bluetooth, the phone alone sets the volume: the player's volume in Home Assistant no longer caps it.
 - The amplifier's equalizer and mono mix are set at startup again: it ignores them until it has been sent sound, and the
   silent one meant for that was never played.
 - The device no longer reboots every 15 minutes without Wi-Fi, which cut off Bluetooth.

@@ -263,6 +263,31 @@ interval:
             App.safe_reboot();
           }
 
+  # The phone scales its audio itself, so over Bluetooth the player's volume would only cap it, with no way to raise it
+  # where there is no Home Assistant. The amplifier runs at full volume instead for as long as the phone is what is heard.
+  # Checked often, so that nothing else ever starts at full volume.
+  - interval: 50ms
+    then:
+      - lambda: |-
+          static bool phone_decides = false;
+          static uint32_t not_playing = 0;
+          const bool playing = id(bt_running) &&
+                               id(bluetooth_source).get_state() == media_source::MediaSourceState::PLAYING &&
+                               id(sendspin_source).get_state() != media_source::MediaSourceState::PLAYING &&
+                               id(external_media_player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
+          if (!playing)
+            not_playing = millis();
+          // Until the phone has sent a volume, its audio may come at full scale. One that hasn't after 3 s never will, and
+          // has turned the audio down already.
+          const bool known = id(bt_hub).a2dp_sink()->get_volume() > 0 || millis() - not_playing > 3000;
+          const bool decides = playing && known;
+          if (decides && id(i2s_speaker_id).get_volume() < 1.0f) {
+            id(i2s_speaker_id).set_volume(1.0f);
+          } else if (!decides && phone_decides) {
+            id(i2s_speaker_id).set_volume(id(external_media_player).volume);
+          }
+          phone_decides = decides;
+
 binary_sensor:
   - platform: template
     name: Bluetooth
