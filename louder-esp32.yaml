@@ -19,6 +19,9 @@ substitutions:
   tas58xx_dac_mode: PBTL
   tas58xx_mixer_mode: MONO
 
+  # 8 to 16 digits, asked for when a new phone pairs. In quotes in secrets.yaml, or a leading 0 gets lost.
+  bluetooth_pin: !secret bluetooth_pin
+
   rgb_led_pin: GPIO12
   # only the default: the LED Count entity overrides it
   num_leds: "37"
@@ -58,6 +61,13 @@ esphome:
             id(sendspin_hub).add_controller_state_callback(
                 [](const sendspin::ServerStateControllerObject &) { id(ma_connected) = true; });
             id(sendspin_hub).add_controller_state_clear_callback([]() { id(ma_connected) = false; });
+        # Without Secure Simple Pairing, phones have to send a PIN; with it, a speaker without a screen or buttons
+        # would let anyone pair. Hidden until the pairing window opens.
+        - lambda: |-
+            esp_bluedroid_config_t config = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
+            config.ssp_en = false;
+            id(bt_hub).a2dp_sink()->set_bluedroid_config_t(config);
+            id(bt_hub).a2dp_sink()->set_discoverability(ESP_BT_NON_DISCOVERABLE);
     # Sonocotta's startup step, which this list replaces: the amplifier ignores equalizer and mixer settings until it has
     # been sent sound, so it gets a silent one.
     - priority: 220
@@ -65,6 +75,36 @@ esphome:
         - media_player.play_media:
             id: external_media_player
             media_url: audio-file://startup_sync_sound
+    # New phones can pair for two minutes after the power comes on, but not after the restarts the speaker does on its
+    # own. Phones that are already paired can always connect. Runs once Bluetooth has started.
+    - priority: -100
+      then:
+        - if:
+            condition:
+              # a battery's voltage can rise slowly enough to count as a brownout
+              lambda: return esp_reset_reason() == ESP_RST_POWERON || esp_reset_reason() == ESP_RST_BROWNOUT;
+            then:
+              - lambda: |-
+                  id(pairing_open) = true;
+                  static const char PIN[] = "${bluetooth_pin}";
+                  static_assert(sizeof(PIN) - 1 >= 8 && sizeof(PIN) - 1 <= ESP_BT_PIN_CODE_LEN,
+                                "bluetooth_pin has to have 8 to 16 digits");
+                  esp_bt_pin_code_t pin{};
+                  memcpy(pin, PIN, sizeof(PIN) - 1);
+                  esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, sizeof(PIN) - 1, pin);
+                  id(bt_hub).a2dp_sink()->set_discoverability(ESP_BT_GENERAL_DISCOVERABLE);
+              - delay: 120s
+        - lambda: |-
+            // a PIN nobody knows, so that pairing fails at once even with the right one
+            esp_bt_pin_code_t pin;
+            esp_fill_random(pin, sizeof(pin));
+            esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, sizeof(pin), pin);
+            auto *sink = id(bt_hub).a2dp_sink();
+            sink->set_discoverability(ESP_BT_NON_DISCOVERABLE);
+            // which leaves the speaker visible while a phone is connected
+            if (sink->is_connected())
+              esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
+            id(pairing_open) = false;
 
 esp32:
   id: esp32_id
@@ -217,6 +257,8 @@ switch:
     restore_mode: RESTORE_DEFAULT_ON
 
 globals:
+  - id: pairing_open
+    type: bool
   - id: ma_connected
     type: bool
   - id: bt_running
@@ -239,7 +281,7 @@ interval:
           }
           const uint32_t steady = millis() - changed;
           if (id(bt_running)) {
-            if (!online || steady < 30000 || id(bt_keep_on).state ||
+            if (!online || steady < 30000 || id(bt_keep_on).state || id(pairing_open) ||
                 id(bluetooth_source).get_state() == media_source::MediaSourceState::PLAYING)
               return;
             // in a task of its own, as it takes seconds
@@ -357,6 +399,30 @@ sensor:
       last_idle = idle;
       last_time = now;
       return load;
+
+button:
+  # Phones paired before there was a PIN keep their access, as does one that is lost or sold, until this is pressed.
+  # Needs Bluetooth to be on.
+  - platform: template
+    name: Forget Bluetooth Devices
+    entity_category: config
+    on_press:
+      - lambda: |-
+          int count = id(bt_running) ? esp_bt_gap_get_bond_device_num() : 0;
+          if (count <= 0) {
+            ESP_LOGW("bluetooth", "No devices to forget, or Bluetooth is off");
+            return;
+          }
+          auto *sink = id(bt_hub).a2dp_sink();
+          if (sink->is_connected())
+            sink->disconnect();
+          // or the speaker would call the last one at the next start, and ask it to pair
+          sink->clean_last_connection();
+          std::unique_ptr<esp_bd_addr_t[]> devices(new esp_bd_addr_t[count]);
+          if (esp_bt_gap_get_bond_device_list(&count, devices.get()) != ESP_OK)
+            return;
+          for (int i = 0; i < count; i++)
+            esp_bt_gap_remove_bond_device(devices[i]);
 
 speaker:
   - id: !extend i2s_speaker_id

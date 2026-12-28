@@ -32,6 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 - Bluetooth turns itself off once Music Assistant has been connected for 30 s, unless it is playing, which frees its
   memory. After two minutes without Music Assistant or Wi-Fi, the speaker restarts with Bluetooth on. A Keep Bluetooth On
   switch turns this off, and a Bluetooth sensor shows whether it is on.
+- Bluetooth pairing needs a PIN, `bluetooth_pin` in your secrets, and only works in the first two minutes after the power
+  comes on; after that the speaker is hidden. Paired phones still connect at any time, also those paired before there was
+  a PIN: a Forget Bluetooth Devices button removes them all.
 
 ### Changed
 
